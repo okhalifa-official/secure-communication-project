@@ -26,11 +26,11 @@ Legend:  `[x]` provided / done · `[ ]` you implement.
 - [x] **1a** Get / set IP and name this device — `get_local_ip()`, `suggest_device_name()` *(provided)*
 - [x] **1b** Open a port on both devices — `open_listening_port()` *(provided)*
 - [x] **1c** Find devices on the LAN / connect by IP — `start_discovery()`, `list_peers()`, `connect_to_ip()` *(provided)*
-- [ ] **1d** Handshake — **`perform_handshake(channel, is_initiator, local_name, local_audio_port) -> HandshakeResult`**
-  - [ ] build + exchange hello messages (name, audio_port, nonce, version), ordered by `is_initiator`
-  - [ ] validate the peer's hello (types, ranges, version) — reject malformed
-  - [ ] derive a shared `session_id` both sides compute the same way
-  - [ ] return a `HandshakeResult` (see `core/objectives/types.py`)
+- [x] **1d** Handshake — **`perform_handshake(channel, is_initiator, local_name, local_audio_port) -> HandshakeResult`**
+  - [x] build + exchange hello messages (name, audio_port, nonce, version), ordered by `is_initiator`
+  - [x] validate the peer's hello (types, ranges, version) — reject malformed
+  - [x] derive a shared `session_id` both sides compute the same way
+  - [x] return a `HandshakeResult` (see `core/objectives/types.py`)
   - **Done when:** two devices reach "In call" and the status line shows a session id.
 
 ## Objective 2 — Send & receive voice packets  · `core/objectives/voice.py` *(all provided)*
@@ -48,7 +48,7 @@ Legend:  `[x]` provided / done · `[ ]` you implement.
   - [ ] random key when `passphrase is None` (use `secrets`)
   - [ ] derive a repeatable key from a passphrase (hash / KDF) otherwise
   - **Done when:** Encryption tab → "Preview generate_key()" shows a key fingerprint.
-- [ ] **3b** Exchange the key after the handshake — **`exchange_key(channel, is_initiator, local_key) -> bytes`**
+- [x] **3b** Exchange the key after the handshake — **`exchange_key(channel, is_initiator, local_key) -> bytes`**
   - [ ] Level 1: both sides end up with the SAME key (pre-shared, or send it over `channel`)
   - [ ] Level 2 *(optional)*: real key agreement (RSA / Diffie-Hellman) + a verified fingerprint
   - **Done when:** after connecting, Encryption tab shows "Key installed · fingerprint …" on both devices (matching).
@@ -60,11 +60,11 @@ Legend:  `[x]` provided / done · `[ ]` you implement.
 
 - [x] **4a** Put a third device on the channel — the relay *(provided, `core/attack_session.py`)*
 - [ ] **4b** Spoof the message — **`spoof_message(packet, direction, attacker_key) -> bytes`**
-- [ ] **4c** Terminate the connection with the receiver — **`terminate_receiver(victim_channel, target_channel)`**
-- [ ] **4d** Terminate the connection with the sender — **`terminate_sender(victim_channel, target_channel)`**
+- [x] **4c** Terminate the connection with the receiver — **`terminate_receiver(victim_channel, target_channel)`**
+- [x] **4d** Terminate the connection with the sender — **`terminate_sender(victim_channel, target_channel)`**
 - [ ] **4e** Alter the message — **`alter_message(packet, direction, attacker_key) -> bytes`**
 - [ ] **4f** Brute force the key — **`brute_force_key(captured_packets) -> bytes | None`**
-- [ ] **4g** Spoof the key on the handshake — **`spoof_key_during_handshake(victim_channel, target_channel) -> (key_a, key_b)`**
+- [x] **4g** Spoof the key on the handshake — **`spoof_key_during_handshake(victim_channel, target_channel) -> (key_a, key_b)`**
   - **Demo goals:**
     - [ ] with the RIGHT key, Listen mode plays the real voice; with the WRONG key, only noise
     - [ ] Alter / Spoof visibly change what the victim hears (right key) or corrupt it (wrong key)

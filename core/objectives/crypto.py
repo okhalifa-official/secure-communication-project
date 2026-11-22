@@ -117,19 +117,19 @@ def exchange_key(channel, is_initiator: bool, local_key: bytes) -> bytes:
 
     LEVEL 1 (start here -- matches the simple cipher):
         Both sides must end up with the SAME key.
-      - Simplest: a pre-shared passphrase -> both call generate_key(phrase)
+        - Simplest: a pre-shared passphrase -> both call generate_key(phrase)
         and there is nothing to send; just return local_key. (Then this
         function barely uses the channel.)
-      - Or: one side generates a random key and SENDS it to the other over
+        - Or: one side generates a random key and SENDS it to the other over
         `channel`; the other receives it and returns it. (Insecure on purpose
         -- this is the weakness the MITM key-spoof in Objective 4g attacks.)
 
     LEVEL 2 (if you have time -- real key agreement):
-      - Each side has a key PAIR. Exchange PUBLIC keys over `channel`, then
+        - Each side has a key PAIR. Exchange PUBLIC keys over `channel`, then
         either (a) do Diffie-Hellman to derive a shared secret, or (b) one
         side encrypts a random session key with the other's public key and
         sends it. Now the key itself never travels in the clear.
-      - To resist a man in the middle you must also AUTHENTICATE the exchange
+        - To resist a man in the middle you must also AUTHENTICATE the exchange
         (e.g. compare a short fingerprint of the agreed key that both users
         read aloud). Without that, Objective 4g can silently substitute keys.
 
@@ -143,9 +143,15 @@ def exchange_key(channel, is_initiator: bool, local_key: bytes) -> bytes:
     RAISES
         Exception to abort (e.g. the fingerprints don't match -> possible MITM).
     """
-    raise NotImplementedError(
-        "Objective 3b: implement exchange_key() in core/objectives/crypto.py")
-
+    message = {
+        "key": local_key.hex()
+    }
+    if is_initiator:
+        channel.send_json(message)
+        return local_key
+    else:
+        peer_message = channel.recv_json()
+        return bytes.fromhex(peer_message["key"])
 
 # ==========================================================================
 # 3c -- encrypt                                                       [TODO]

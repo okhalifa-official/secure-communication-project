@@ -16,6 +16,8 @@ ports, and (optionally) kicking off the key exchange of Objective 3.
 """
 
 import socket
+import uuid
+import hashlib
 
 from core.net.discovery import Discovery
 from core.net.transport import Channel
@@ -166,5 +168,41 @@ def perform_handshake(channel: Channel, is_initiator: bool,
         function (return only the identity + session id); that matches how
         core/session.py calls things: handshake first, then crypto.exchange_key().
     """
-    raise NotImplementedError(
-        "Objective 1d: implement perform_handshake() in core/objectives/connection.py")
+    my_message = {
+        "name": local_name,
+        "nonce": uuid.uuid4().hex,
+        "proto": "1.0"
+    }
+
+    if is_initiator:
+        channel.send_json(my_message)
+        peer_message = channel.recv_json()
+    else:
+        peer_message = channel.recv_json()
+        channel.send_json(my_message)
+
+    # Validate the peer's message
+    if not isinstance(peer_message, dict):
+        raise ValueError("Invalid peer message: not a dictionary")
+
+    if "name" not in peer_message or not isinstance(peer_message["name"], str):
+        raise ValueError("Invalid peer message: missing or invalid 'name'")
+
+    if "nonce" not in peer_message or not isinstance(peer_message["nonce"], str):
+        raise ValueError("Invalid peer message: missing or invalid 'nonce'")
+
+    if "proto" not in peer_message or not isinstance(peer_message["proto"], str):
+        raise ValueError("Invalid peer message: missing or invalid 'proto'")
+
+    if peer_message["proto"] != my_message["proto"]:
+        raise ValueError("Version mismatch")
+
+    # 4th step: derive session_id
+    nonces = sorted([my_message["nonce"], peer_message["nonce"]])
+    session_id = hashlib.sha256(":".join(nonces).encode()).hexdigest()
+
+    return HandshakeResult(
+        peer_name=peer_message["name"],
+        session_id=session_id,
+        extra={"my_nonce": my_message["nonce"], "peer_nonce": peer_message["nonce"]}
+    )

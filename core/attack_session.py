@@ -268,7 +268,7 @@ class AttackSession:
             self._report_once(str(e)); return
         self._keys["target->victim"] = key_a
         self._keys["victim->target"] = key_b
-        self.log("key spoof ran — now holding one key per side")
+        # self.log("key spoof ran — now holding one key per side")
 
     # ---------------------------------------------------------- relay server
     def _accept_loop(self):

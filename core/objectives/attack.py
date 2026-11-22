@@ -52,6 +52,9 @@ API AVAILABLE TO YOU (in every function below)
 # 4b -- spoof the message                                             [TODO]
 # ==========================================================================
 
+from core.objectives.crypto import generate_key
+
+
 def spoof_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
     """
     [TODO -- Objective 4b] Replace a relayed voice packet with content the
@@ -108,8 +111,15 @@ def terminate_receiver(victim_channel, target_channel) -> None:
     RETURNS None. Raise nothing -- swallow socket errors (the peer may already
     be gone).
     """
-    raise NotImplementedError(
-        "Objective 4c: implement terminate_receiver() in core/objectives/attack.py")
+    message = {"type": "bye"}
+    try:
+        target_channel.send_json(message)
+    except Exception:
+        pass
+    try:
+        target_channel.close()
+    except Exception:
+        pass
 
 
 def terminate_sender(victim_channel, target_channel) -> None:
@@ -120,9 +130,15 @@ def terminate_sender(victim_channel, target_channel) -> None:
 
     Same channels and rules as terminate_receiver(). RETURNS None.
     """
-    raise NotImplementedError(
-        "Objective 4d: implement terminate_sender() in core/objectives/attack.py")
-
+    message = {"type": "bye"}
+    try:
+        victim_channel.send_json(message)
+    except Exception:
+        pass
+    try:
+        victim_channel.close()
+    except Exception:
+        pass
 
 # ==========================================================================
 # 4e -- alter the message                                             [TODO]
@@ -217,5 +233,11 @@ def spoof_key_during_handshake(victim_channel, target_channel):
     RETURNS
         (key_a: bytes, key_b: bytes)
     """
-    raise NotImplementedError(
-        "Objective 4g: implement spoof_key_during_handshake() in core/objectives/attack.py")
+    victim_msg = victim_channel.recv_json()
+    victim_real_key = bytes.fromhex(victim_msg["key"])
+    print(f"Victim's real key: {victim_real_key.hex()}")
+
+    key_b = generate_key()
+    target_channel.send_json({"key": key_b.hex()})
+
+    return (victim_real_key, key_b)
