@@ -1,11 +1,11 @@
 """
 Objective 3 -- Encrypt & decrypt the messages (voice packets).
 
-    3a  generate an encryption key ............ [TODO] generate_key()
+    3a  generate an encryption key ............ generate_key()
     3b  send / exchange the key after the
-        handshake ............................. [TODO] exchange_key()
-    3c  encryption algorithm .................. [TODO] encrypt()
-    3d  decryption on the receiver ............ [TODO] decrypt()
+        handshake ............................. exchange_key()
+    3c  encryption algorithm .................. encrypt()
+    3d  decryption on the receiver ............ decrypt()
 
 The audio plumbing (Objective 2) calls encrypt() on every outgoing packet and
 decrypt() on every incoming one. Those two functions have NO channel and NO
@@ -22,7 +22,13 @@ to prove the idea "right key -> voice, wrong key -> noise", which is what the
 MITM demo (Objective 4) relies on. Then, if you have time, replace the key
 *exchange* with real asymmetric crypto (e.g. RSA) so a man in the middle can't
 simply read the key off the wire.
+
+The current key derivation and additive cipher are teaching examples, not
+suitable for real security.
 """
+
+import hashlib
+import secrets
 
 # ---- session key state (PROVIDED -- do not change the names) -------------
 # encrypt()/decrypt() read this; exchange_key()/generate_key() set it via
@@ -53,12 +59,12 @@ def clear_session_key() -> None:
 
 
 # ==========================================================================
-# 3a -- generate a key                                                [TODO]
+# 3a -- generate a key
 # ==========================================================================
 
 def generate_key(passphrase: str | None = None) -> bytes:
     """
-    [TODO -- Objective 3a] Produce an encryption key as bytes.
+    Produce a 32-byte encryption key.
 
     TWO uses, pick per your design:
       - passphrase is None  -> generate a FRESH RANDOM key (e.g. a number of
@@ -70,8 +76,7 @@ def generate_key(passphrase: str | None = None) -> bytes:
         KDF like PBKDF2) and return the digest bytes. Same phrase in -> same
         key out, every time.
 
-    DECIDE the key length your cipher in encrypt()/decrypt() expects and return
-    exactly that many bytes.
+    Both paths return 32 bytes for the additive cipher.
 
     API AVAILABLE TO YOU
         secrets.token_bytes(n) -> bytes     strong random bytes (random key)
@@ -86,17 +91,18 @@ def generate_key(passphrase: str | None = None) -> bytes:
     (This function does NOT install the key itself -- return it and let the
     caller decide. That keeps "make a key" and "use this key" separate.)
     """
-    raise NotImplementedError(
-        "Objective 3a: implement generate_key() in core/objectives/crypto.py")
+    if passphrase is None:
+        return secrets.token_bytes(32)
+    return hashlib.sha256(passphrase.encode("utf-8")).digest()
 
 
 # ==========================================================================
-# 3b -- exchange the key after the handshake                          [TODO]
+# 3b -- exchange the key after the handshake
 # ==========================================================================
 
 def exchange_key(channel, is_initiator: bool, local_key: bytes) -> bytes:
     """
-    [TODO -- Objective 3b] Agree on a shared session key over `channel`
+    Agree on a shared session key over `channel`
     (the reliable TCP control channel), right after the handshake (1d).
 
     `channel`       send_json/recv_json and send_bytes/recv_bytes are available
@@ -154,12 +160,12 @@ def exchange_key(channel, is_initiator: bool, local_key: bytes) -> bytes:
         return bytes.fromhex(peer_message["key"])
 
 # ==========================================================================
-# 3c -- encrypt                                                       [TODO]
+# 3c -- encrypt
 # ==========================================================================
 
 def encrypt(plaintext: bytes) -> bytes:
     """
-    [TODO -- Objective 3c] Encrypt one outgoing packet.
+    Encrypt one outgoing packet with repeating-key byte addition modulo 256.
 
     Called by the audio plumbing for EVERY voice packet before it is sent, so
     it must be fast and must take only the plaintext -- read the key from
@@ -170,17 +176,13 @@ def encrypt(plaintext: bytes) -> bytes:
 
     API AVAILABLE TO YOU
         get_session_key() -> bytes          the shared key (provided)
-        bytes(a ^ b for ...)                XOR bytes together
+        bytes((a + b) % 256 for ...)        add byte values modulo 256
         int.from_bytes / int.to_bytes       byte<->int maths
         the `hmac` / `hashlib` modules       if you add authentication
 
     STEPS:
-      1. key = get_session_key(). If it is empty, decide a safe default
-         (e.g. return plaintext unchanged, or raise) -- but note the app only
-         starts a call once a key is set, so normally it is non-empty.
-      2. Transform the bytes with your cipher from Objective 3a's key. Keep it
-         reversible by decrypt() with the same key. A repeating-key XOR is the
-         classic starter (xor each byte with key[i % len(key)]).
+      1. Read the key with get_session_key(); if it is empty, raise ValueError.
+      2. Add the repeating key bytes modulo 256; decrypt() reverses this.
       3. Return the ciphertext bytes to put on the wire.
 
     CONSTRAINT
@@ -192,17 +194,20 @@ def encrypt(plaintext: bytes) -> bytes:
     RETURNS
         bytes -- what gets sent over UDP.
     """
-    raise NotImplementedError(
-        "Objective 3c: implement encrypt() in core/objectives/crypto.py")
+    key = get_session_key()
+    if not key:
+        raise ValueError("Cannot encrypt without an installed session key")
+    return bytes((value + key[index % len(key)]) % 256
+                 for index, value in enumerate(plaintext))
 
 
 # ==========================================================================
-# 3d -- decrypt                                                       [TODO]
+# 3d -- decrypt
 # ==========================================================================
 
 def decrypt(ciphertext: bytes) -> bytes | None:
     """
-    [TODO -- Objective 3d] Decrypt one incoming packet -- the inverse of
+    Decrypt one incoming packet -- the inverse of
     encrypt(). Called for every packet that arrives.
 
     `ciphertext` is the bytes received over UDP.
@@ -213,19 +218,16 @@ def decrypt(ciphertext: bytes) -> bytes | None:
         (same byte/int/hmac tools as encrypt())
 
     STEPS:
-      1. key = get_session_key().
-      2. Reverse your encrypt() transform to recover the original packet
-         (4-byte sequence number + PCM).
-      3. If anything looks wrong -- wrong length, failed authentication (MAC),
-         a replayed sequence number -- return None to DROP the packet. The
-         plumbing skips None, so a bad/forged packet just causes a tiny gap
-         rather than a crash. Returning None on auth-failure is how you make
-         the Objective 4 "alter / spoof" attacks audible as dropouts instead
-         of letting forged audio through.
+      1. Return None if no session key is installed.
+      2. Subtract the repeating key bytes modulo 256.
+      3. The audio plumbing checks the recovered packet size and sequence.
 
     RETURNS
         bytes  -- the recovered plaintext packet, OR
         None   -- to drop this packet.
     """
-    raise NotImplementedError(
-        "Objective 3d: implement decrypt() in core/objectives/crypto.py")
+    key = get_session_key()
+    if not key:
+        return None
+    return bytes((value - key[index % len(key)]) % 256
+                 for index, value in enumerate(ciphertext))
