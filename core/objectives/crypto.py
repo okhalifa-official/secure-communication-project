@@ -197,9 +197,10 @@ def encrypt(plaintext: bytes) -> bytes:
     key = get_session_key()
     if not key:
         raise ValueError("Cannot encrypt without an installed session key")
-    return bytes((value + key[index % len(key)]) % 256
-                 for index, value in enumerate(plaintext))
-
+    encrypted = b""
+    for index, value in enumerate(plaintext):
+        encrypted += bytes([(value + key[index % len(key)]) % 256])
+    return encrypted
 
 # ==========================================================================
 # 3d -- decrypt
@@ -229,5 +230,8 @@ def decrypt(ciphertext: bytes) -> bytes | None:
     key = get_session_key()
     if not key:
         return None
-    return bytes((value - key[index % len(key)]) % 256
-                 for index, value in enumerate(ciphertext))
+
+    decrypted = b""
+    for index, value in enumerate(ciphertext):
+        decrypted += bytes([(value - key[index % len(key)]) % 256])
+    return decrypted
