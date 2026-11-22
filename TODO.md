@@ -63,7 +63,7 @@ Legend:  `[x]` provided / done · `[ ]` you implement.
 - [x] **4c** Terminate the connection with the receiver — **`terminate_receiver(victim_channel, target_channel)`**
 - [x] **4d** Terminate the connection with the sender — **`terminate_sender(victim_channel, target_channel)`**
 - [ ] **4e** Alter the message — **`alter_message(packet, direction, attacker_key) -> bytes`**
-- [x] **4f** Brute force the key — **`brute_force_key(captured_packets) -> bytes | None`**
+- [ ] **4f** Brute force the key — **`brute_force_key(captured_packets) -> bytes | None`**
 - [x] **4g** Spoof the key on the handshake — **`spoof_key_during_handshake(victim_channel, target_channel) -> (key_a, key_b)`**
   - **Demo goals:**
     - [ ] with the RIGHT key, Listen mode plays the real voice; with the WRONG key, only noise
