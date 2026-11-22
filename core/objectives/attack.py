@@ -53,7 +53,74 @@ API AVAILABLE TO YOU (in every function below)
 # ==========================================================================
 
 from core.objectives.crypto import generate_key
+import array
+from core.objectives.voice import packetize, depacketize
 
+import wave
+import struct
+from pathlib import Path
+from functools import lru_cache
+
+def _encrypt_with_key(data: bytes, key: bytes) -> bytes:
+    if not key:
+        raise ValueError("Attacker key cannot be empty")
+
+    return bytes(
+        (byte + key[i % len(key)]) % 256
+        for i, byte in enumerate(data)
+    )
+
+
+def _decrypt_with_key(data: bytes, key: bytes) -> bytes:
+    if not key:
+        raise ValueError("Attacker key cannot be empty")
+
+    return bytes(
+        (byte - key[i % len(key)]) % 256
+        for i, byte in enumerate(data)
+    )
+
+@lru_cache(maxsize=1)
+def _load_attack_audio():
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "attack_audio.wav"
+    )
+
+    with wave.open(str(path), "rb") as wav:
+        if wav.getnchannels() != 1:
+            raise ValueError("Audio must be mono")
+
+        if wav.getsampwidth() != 2:
+            raise ValueError("Audio must be 16-bit PCM")
+
+        if wav.getframerate() != 16000:
+            raise ValueError("Audio must be 16000 Hz")
+
+        if wav.getcomptype() != "NONE":
+            raise ValueError("Audio must be uncompressed")
+
+        audio = wav.readframes(wav.getnframes())
+
+    if not audio:
+        raise ValueError("Audio file is empty")
+
+    return audio
+
+
+def _sound_frame(sequence, pcm_length):
+    if pcm_length <= 0 or pcm_length % 2:
+        raise ValueError("Invalid PCM length")
+
+    audio = _load_attack_audio()
+
+    start = (sequence * pcm_length) % len(audio)
+
+    repeats = (
+        start + pcm_length + len(audio) - 1
+    ) // len(audio)
+
+    return (audio * repeats)[start:start + pcm_length]
 
 def spoof_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
     """
@@ -81,8 +148,31 @@ def spoof_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
     RETURNS
         bytes -- the packet to forward instead of the original.
     """
-    raise NotImplementedError(
-        "Objective 4b: implement spoof_message() in core/objectives/attack.py")
+    if not attacker_key:
+        return packet
+
+    if direction != "target->victim":
+        return packet
+
+    try:
+        clear_packet = _decrypt_with_key(packet, attacker_key)
+        decoded = depacketize(clear_packet)
+
+        if decoded is None:
+            return packet
+
+        sequence, original_pcm = decoded
+
+        fake_pcm = _sound_frame(
+            sequence, len(original_pcm)
+        )
+        fake_packet = packetize(fake_pcm, sequence)
+
+        return _encrypt_with_key(fake_packet, attacker_key)
+
+    except (OSError, wave.Error, ValueError,
+            TypeError, OverflowError):
+        return packet
 
 
 # ==========================================================================
@@ -162,9 +252,38 @@ def alter_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
     This is the "active tamper" demo: with the right key you change what the
     victim hears; with the wrong key you just make it hiss. RETURNS bytes.
     """
-    raise NotImplementedError(
-        "Objective 4e: implement alter_message() in core/objectives/attack.py")
+    if not attacker_key:
+        return packet
 
+    try:
+        clear_packet = _decrypt_with_key(packet, attacker_key)
+        decoded = depacketize(clear_packet)
+
+        if decoded is None:
+            return packet
+
+        sequence, pcm = decoded
+
+        if len(pcm) % 2 != 0:
+            return packet
+
+        injected = _sound_frame(sequence, len(pcm))
+        n = len(pcm) // 2
+        original_samples = struct.unpack(f"<{n}h", pcm)
+        injected_samples = struct.unpack(f"<{n}h", injected)
+
+        mixed = []
+        for original, added in zip(original_samples, injected_samples):
+            value = int(original * 0.35 + added * 0.65)
+            mixed.append(max(-32768, min(32767, value)))
+
+        altered_pcm = struct.pack(f"<{n}h", *mixed)
+        altered_packet = packetize(altered_pcm, sequence)
+        return _encrypt_with_key(altered_packet, attacker_key)
+
+    except (OSError, wave.Error, ValueError,
+            TypeError, OverflowError, struct.error):
+        return packet
 
 # ==========================================================================
 # 4f -- brute force the key                                           [TODO]
@@ -235,7 +354,7 @@ def spoof_key_during_handshake(victim_channel, target_channel):
     """
     victim_msg = victim_channel.recv_json()
     victim_real_key = bytes.fromhex(victim_msg["key"])
-    print(f"Victim's real key: {victim_real_key.hex()}")
+    #print(f"Victim's real key: {victim_real_key.hex()}")
 
     key_b = generate_key()
     target_channel.send_json({"key": key_b.hex()})
