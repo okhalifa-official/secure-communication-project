@@ -168,11 +168,13 @@ class AttackSession:
 
     def set_mode(self, mode):
         self.mode = mode
-        self._ensure_speaker(mode == LISTEN)
+        self._ensure_speaker(mode == LISTEN) 
         self.log(f"mode: {mode}")
 
     def set_attacker_key(self, text):
-        self.attacker_key = text.encode("utf-8")
+        self.attacker_key = (
+            crypto.generate_key(text) if text else b""
+        )
 
     def set_advertising(self, on):
         self.advertising = on
