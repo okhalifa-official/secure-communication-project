@@ -53,7 +53,28 @@ API AVAILABLE TO YOU (in every function below)
 # ==========================================================================
 
 from core.objectives.crypto import generate_key
+import array
+from core.objectives.voice import packetize, depacketize
 
+
+def _encrypt_with_key(data: bytes, key: bytes) -> bytes:
+    if not key:
+        raise ValueError("Attacker key cannot be empty")
+
+    return bytes(
+        (byte + key[i % len(key)]) % 256
+        for i, byte in enumerate(data)
+    )
+
+
+def _decrypt_with_key(data: bytes, key: bytes) -> bytes:
+    if not key:
+        raise ValueError("Attacker key cannot be empty")
+
+    return bytes(
+        (byte - key[i % len(key)]) % 256
+        for i, byte in enumerate(data)
+    )
 
 def spoof_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
     """
@@ -81,8 +102,28 @@ def spoof_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
     RETURNS
         bytes -- the packet to forward instead of the original.
     """
-    raise NotImplementedError(
-        "Objective 4b: implement spoof_message() in core/objectives/attack.py")
+    if not attacker_key:
+        return packet
+
+    if direction != "target->victim":
+        return packet
+
+    try:
+        clear_packet = _decrypt_with_key(packet, attacker_key)
+        decoded = depacketize(clear_packet)
+
+        if decoded is None:
+            return packet
+
+        sequence, original_pcm = decoded
+
+        fake_pcm = bytes(len(original_pcm))
+        fake_packet = packetize(fake_pcm, sequence)
+
+        return _encrypt_with_key(fake_packet, attacker_key)
+
+    except (ValueError, TypeError, OverflowError):
+        return packet
 
 
 # ==========================================================================
@@ -162,8 +203,40 @@ def alter_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
     This is the "active tamper" demo: with the right key you change what the
     victim hears; with the wrong key you just make it hiss. RETURNS bytes.
     """
-    raise NotImplementedError(
-        "Objective 4e: implement alter_message() in core/objectives/attack.py")
+    if not attacker_key:
+        return packet
+
+    try:
+        clear_packet = _decrypt_with_key(packet, attacker_key)
+        decoded = depacketize(clear_packet)
+
+        if decoded is None:
+            return packet
+
+        sequence, pcm = decoded
+
+        if len(pcm) % 2 != 0:
+            return packet
+
+        samples = array.array("h")
+        samples.frombytes(pcm)
+
+        for i, sample in enumerate(samples):
+            samples[i] = max(
+                -32768,
+                min(32767, int(sample * 0.3))
+            )
+
+        altered_packet = packetize(
+            samples.tobytes(), sequence
+        )
+
+        return _encrypt_with_key(
+            altered_packet, attacker_key
+        )
+
+    except (ValueError, TypeError, OverflowError):
+        return packet
 
 
 # ==========================================================================
@@ -235,7 +308,7 @@ def spoof_key_during_handshake(victim_channel, target_channel):
     """
     victim_msg = victim_channel.recv_json()
     victim_real_key = bytes.fromhex(victim_msg["key"])
-    print(f"Victim's real key: {victim_real_key.hex()}")
+    #print(f"Victim's real key: {victim_real_key.hex()}")
 
     key_b = generate_key()
     target_channel.send_json({"key": key_b.hex()})
