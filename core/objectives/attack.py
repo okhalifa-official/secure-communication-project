@@ -56,6 +56,10 @@ from core.objectives.crypto import generate_key
 import array
 from core.objectives.voice import packetize, depacketize
 
+import wave
+import struct
+from pathlib import Path
+from functools import lru_cache
 
 def _encrypt_with_key(data: bytes, key: bytes) -> bytes:
     if not key:
@@ -75,6 +79,48 @@ def _decrypt_with_key(data: bytes, key: bytes) -> bytes:
         (byte - key[i % len(key)]) % 256
         for i, byte in enumerate(data)
     )
+
+@lru_cache(maxsize=1)
+def _load_attack_audio():
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "attack_audio.wav"
+    )
+
+    with wave.open(str(path), "rb") as wav:
+        if wav.getnchannels() != 1:
+            raise ValueError("Audio must be mono")
+
+        if wav.getsampwidth() != 2:
+            raise ValueError("Audio must be 16-bit PCM")
+
+        if wav.getframerate() != 16000:
+            raise ValueError("Audio must be 16000 Hz")
+
+        if wav.getcomptype() != "NONE":
+            raise ValueError("Audio must be uncompressed")
+
+        audio = wav.readframes(wav.getnframes())
+
+    if not audio:
+        raise ValueError("Audio file is empty")
+
+    return audio
+
+
+def _sound_frame(sequence, pcm_length):
+    if pcm_length <= 0 or pcm_length % 2:
+        raise ValueError("Invalid PCM length")
+
+    audio = _load_attack_audio()
+
+    start = (sequence * pcm_length) % len(audio)
+
+    repeats = (
+        start + pcm_length + len(audio) - 1
+    ) // len(audio)
+
+    return (audio * repeats)[start:start + pcm_length]
 
 def spoof_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
     """
@@ -117,12 +163,15 @@ def spoof_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
 
         sequence, original_pcm = decoded
 
-        fake_pcm = bytes(len(original_pcm))
+        fake_pcm = _sound_frame(
+            sequence, len(original_pcm)
+        )
         fake_packet = packetize(fake_pcm, sequence)
 
         return _encrypt_with_key(fake_packet, attacker_key)
 
-    except (ValueError, TypeError, OverflowError):
+    except (OSError, wave.Error, ValueError,
+            TypeError, OverflowError):
         return packet
 
 
@@ -218,26 +267,23 @@ def alter_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
         if len(pcm) % 2 != 0:
             return packet
 
-        samples = array.array("h")
-        samples.frombytes(pcm)
+        injected = _sound_frame(sequence, len(pcm))
+        n = len(pcm) // 2
+        original_samples = struct.unpack(f"<{n}h", pcm)
+        injected_samples = struct.unpack(f"<{n}h", injected)
 
-        for i, sample in enumerate(samples):
-            samples[i] = max(
-                -32768,
-                min(32767, int(sample * 0.3))
-            )
+        mixed = []
+        for original, added in zip(original_samples, injected_samples):
+            value = int(original * 0.35 + added * 0.65)
+            mixed.append(max(-32768, min(32767, value)))
 
-        altered_packet = packetize(
-            samples.tobytes(), sequence
-        )
+        altered_pcm = struct.pack(f"<{n}h", *mixed)
+        altered_packet = packetize(altered_pcm, sequence)
+        return _encrypt_with_key(altered_packet, attacker_key)
 
-        return _encrypt_with_key(
-            altered_packet, attacker_key
-        )
-
-    except (ValueError, TypeError, OverflowError):
+    except (OSError, wave.Error, ValueError,
+            TypeError, OverflowError, struct.error):
         return packet
-
 
 # ==========================================================================
 # 4f -- brute force the key                                           [TODO]
