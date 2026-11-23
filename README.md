@@ -99,3 +99,20 @@ both sides of that is the whole exercise.
 - The starter cipher is a teaching placeholder; see the stretch goals in
   `TODO.md` for hardening it (authenticated encryption, replay protection).
 - Run the Attack tool **only on your own calls, on your own network.**
+
+## Building for Windows
+
+A single-file `SecureComm.exe` can be built two ways (PyInstaller spec:
+`packaging/SecureComm_windows.spec`):
+
+- **GitHub Actions (no Windows machine needed):** open the repo's *Actions*
+  tab, pick **Build Windows exe**, and click *Run workflow* (it also runs on
+  any pushed `v*` tag). When it finishes, download the **SecureComm-windows**
+  artifact, which contains `SecureComm.exe`.
+- **On a Windows machine:** install Python 3.12, then from the project root
+  run `.\packaging\build_windows.ps1`. It creates `.venv`, installs the
+  dependencies and PyInstaller, and writes `dist\SecureComm.exe`.
+
+The exe is unsigned, so Windows SmartScreen may warn on first launch
+(*More info* then *Run anyway*). Allow microphone access and the firewall
+prompt (UDP discovery/audio) when asked.
