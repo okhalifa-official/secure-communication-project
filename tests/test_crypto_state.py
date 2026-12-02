@@ -15,6 +15,8 @@ def test_salt_roundtrips():
     crypto.set_call_salt(b"12345678"); assert crypto.get_call_salt() == b"12345678"
 
 
-def test_block_encryptor_surfaces_stub_until_primitive_done():
-    with pytest.raises(NotImplementedError):
-        crypto._block_encryptor("AES", b"\x00"*16)(b"\x00"*16)
+def test_block_encryptor_produces_correct_sized_block():
+    aes = crypto._block_encryptor("AES", b"\x00" * 16)
+    assert len(aes(b"\x00" * 16)) == 16
+    des = crypto._block_encryptor("DES", b"\x00" * 8)
+    assert len(des(b"\x00" * 8)) == 8

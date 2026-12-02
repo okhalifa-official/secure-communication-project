@@ -44,7 +44,6 @@ class CryptoTests(unittest.TestCase):
 # ==========================================================================
 
 
-@pytest.mark.skip(reason="enable once the AES-128 primitive is implemented")
 def test_aes_fips197_kat():
     """AES-128 encrypt-block against the FIPS-197 Appendix C.1 vector."""
     key = bytes.fromhex("000102030405060708090a0b0c0d0e0f")
@@ -55,7 +54,6 @@ def test_aes_fips197_kat():
     assert crypto.aes_encrypt_block(plaintext, round_keys) == expected
 
 
-@pytest.mark.skip(reason="enable once the single-DES primitive is implemented")
 def test_des_kat():
     """Single-DES encrypt-block against the classic known-answer vector."""
     key = bytes.fromhex("133457799BBCDFF1")
@@ -66,7 +64,6 @@ def test_des_kat():
     assert crypto.des_encrypt_block(plaintext, subkeys) == expected
 
 
-@pytest.mark.skip(reason="enable once the RSA primitive is implemented")
 def test_rsa_roundtrip():
     """RSA encrypt/decrypt round-trip on a short (sub-modulus) message."""
     message = b"secret-key-bytes"
