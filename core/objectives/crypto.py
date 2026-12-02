@@ -3,28 +3,37 @@ Objective 3 -- Encrypt & decrypt the messages (voice packets).
 
     3a  generate an encryption key ............ generate_key()
     3b  send / exchange the key after the
-        handshake ............................. exchange_key()
+        handshake (RSA-protected) ............. exchange_key()
     3c  encryption algorithm .................. encrypt()
     3d  decryption on the receiver ............ decrypt()
 
-The audio plumbing (Objective 2) calls encrypt() on every outgoing packet and
-decrypt() on every incoming one. Those two functions have NO channel and NO
-key argument -- they must read the *current session key* from this module's
-state. So the flow is:
+The voice cipher is SELECTABLE: AES-128 or single DES (chosen in the
+Encryption tab and propagated to the peer during the key exchange), run in CTR
+mode on every voice packet. The audio plumbing (Objective 2) calls encrypt() on
+every outgoing packet and decrypt() on every incoming one. Those two functions
+have NO channel and NO key argument -- they read the *current session key*,
+algorithm and per-call salt from this module's state. So the flow is:
 
     handshake (1d)  ->  exchange_key (3b)  ->  set_session_key(k)
                         ...now every packet uses encrypt()/decrypt()...
 
-Key state (set/get/clear) is provided for you. The cryptography is yours.
+The session key travels inside an RSA-encrypted message during exchange_key();
+it is never sent in the clear.
 
-START SIMPLE: a repeating-key XOR or a byte-wise add/multiply cipher is enough
-to prove the idea "right key -> voice, wrong key -> noise", which is what the
-MITM demo (Objective 4) relies on. Then, if you have time, replace the key
-*exchange* with real asymmetric crypto (e.g. RSA) so a man in the middle can't
-simply read the key off the wire.
+WHAT IS YOURS vs PROVIDED
+    YOURS (implement from scratch, no crypto libraries -- see
+    docs/crypto_implementation_guide.md):
+        aes_key_expansion, aes_encrypt_block, aes_decrypt_block,
+        des_key_schedule,  des_encrypt_block, des_decrypt_block,
+        rsa_generate_keypair, rsa_encrypt, rsa_decrypt
+    PROVIDED: key/algorithm/salt state helpers, generate_key, exchange_key,
+    the CTR wrappers (encrypt_with / decrypt_with / encrypt / decrypt).
 
-The current key derivation and additive cipher are teaching examples, not
-suitable for real security.
+KEY MODEL (hybrid): a typed passphrase derives a weak, repeatable key (so the
+brute-force demo in Objective 4 can recover it); a blank passphrase gives a
+strong random key (which resists brute force).
+
+This is a teaching implementation, not production-grade security.
 """
 
 import base64
@@ -229,32 +238,26 @@ def generate_key(passphrase: str | None = None,
                  algorithm: str | None = None) -> bytes:
     """
     Produce an encryption key sized for the active (or given) algorithm:
-    16 bytes for AES-128, 8 bytes for DES.
+    16 bytes for AES-128, 8 bytes for DES. `algorithm` ("AES" or "DES")
+    defaults to the currently selected one, get_algorithm().
 
-    TWO uses, pick per your design:
-      - passphrase is None  -> generate a FRESH RANDOM key (e.g. a number of
-        random bytes). Use a cryptographically strong source (the `secrets`
-        module), not `random`.
-      - passphrase is a str -> DERIVE a repeatable key from it, so two people
-        who type the same phrase get the same key. Don't use the raw text as
-        the key; run it through a hash / KDF (e.g. hashlib.sha256, or a slow
-        KDF like PBKDF2) and return the digest bytes. Same phrase in -> same
-        key out, every time.
+    HYBRID key model -- two paths:
+      - passphrase is None  -> a FRESH RANDOM key from `secrets`
+        (cryptographically strong, not repeatable). This is the STRONG key:
+        it resists the Objective 4 brute-force demo.
+      - passphrase is a str -> a repeatable key derived from it (truncated
+        SHA-256 of the UTF-8 text), so two people who type the same phrase get
+        the same key. This is the WEAK key: a short or common passphrase falls
+        to the wordlist brute force in Objective 4f.
 
-    Both paths return ALGO_KEYLEN[algorithm or get_algorithm()] bytes.
-
-    API AVAILABLE TO YOU
-        secrets.token_bytes(n) -> bytes     strong random bytes (random key)
-        hashlib.sha256(b).digest() -> bytes 32-byte digest (derive from phrase)
-        hashlib.pbkdf2_hmac(...)            a slow KDF, if you want one
-        str.encode("utf-8")                 turn the passphrase into bytes
+    Both paths return exactly ALGO_KEYLEN[algorithm or get_algorithm()] bytes.
 
     RETURNS
-        bytes -- the key. The caller usually passes it to set_session_key(),
-        or into exchange_key() as this side's contribution.
+        bytes -- the key. The caller usually passes it into exchange_key() as
+        this side's contribution (the initiator's key becomes the session key).
 
-    (This function does NOT install the key itself -- return it and let the
-    caller decide. That keeps "make a key" and "use this key" separate.)
+    (This function does NOT install the key itself -- it returns it and lets
+    the caller decide. That keeps "make a key" and "use this key" separate.)
     """
     length = ALGO_KEYLEN[algorithm or get_algorithm()]
     if passphrase is None:
@@ -274,52 +277,43 @@ def new_call_salt() -> bytes:
 
 def exchange_key(channel, is_initiator: bool, local_key: bytes) -> bytes:
     """
-    Agree on a shared session key over `channel`
-    (the reliable TCP control channel), right after the handshake (1d).
+    Agree on a shared session key over `channel` (the reliable TCP control
+    channel), right after the handshake (1d). The key is protected with RSA
+    and is never sent in the clear.
 
-    `channel`       send_json/recv_json and send_bytes/recv_bytes are available
-                    (see core/net/transport.py).
-    `is_initiator`  True on the device that started the call -- use it to order
-                    sends/receives so both sides don't block reading at once.
-    `local_key`     this side's key material (e.g. from generate_key()).
+    `channel`       send_json/recv_json are used (see core/net/transport.py).
+    `is_initiator`  True on the device that started the call; it orders the
+                    messages so neither side blocks reading at once.
+    `local_key`     this side's key material, from generate_key(). Only the
+                    INITIATOR's key is used; the responder's is ignored.
 
-    API AVAILABLE TO YOU
-        channel.send_json(obj) / channel.recv_json() -> dict
-        channel.send_bytes(b)  / channel.recv_bytes() -> bytes
-        channel.peer_ip, channel.sock, channel.close()
-        generate_key(passphrase=None) -> bytes   (this module, Objective 3a)
-        set_session_key(k) / get_session_key()   (provided state helpers)
-        bytes are JSON-unsafe: to send raw key bytes inside send_json, encode
-        them first, e.g. base64.b64encode(k).decode() and b64decode on the
-        other side -- or just use send_bytes(k) / recv_bytes().
+    PROTOCOL
+        responder -> initiator   {"rsa_pub": [e, n]}   a fresh RSA public key
+                                 (rsa_generate_keypair; the private key stays
+                                 on the responder)
+        initiator -> responder   {"enc_key", "algo", "salt"}
+                                 enc_key = rsa_encrypt(local_key, pub), base64;
+                                 algo    = the initiator's selected cipher;
+                                 salt    = a fresh 8-byte per-call salt
+                                           (new_call_salt()), base64.
 
-    LEVEL 1 (start here -- matches the simple cipher):
-        Both sides must end up with the SAME key.
-        - Simplest: a pre-shared passphrase -> both call generate_key(phrase)
-        and there is nothing to send; just return local_key. (Then this
-        function barely uses the channel.)
-        - Or: one side generates a random key and SENDS it to the other over
-        `channel`; the other receives it and returns it. (Insecure on purpose
-        -- this is the weakness the MITM key-spoof in Objective 4g attacks.)
-
-    LEVEL 2 (if you have time -- real key agreement):
-        - Each side has a key PAIR. Exchange PUBLIC keys over `channel`, then
-        either (a) do Diffie-Hellman to derive a shared secret, or (b) one
-        side encrypts a random session key with the other's public key and
-        sends it. Now the key itself never travels in the clear.
-        - To resist a man in the middle you must also AUTHENTICATE the exchange
-        (e.g. compare a short fingerprint of the agreed key that both users
-        read aloud). Without that, Objective 4g can silently substitute keys.
-
-    MUST
-        Return the SAME bytes on both devices. The caller installs it with
-        set_session_key(), so from then on encrypt()/decrypt() work.
+    SIDE EFFECTS
+        Both sides end up with the same algorithm and call salt installed
+        (set_algorithm / set_call_salt), so the selection made on one device
+        propagates to the other. The caller installs the returned key with
+        set_session_key(), after which encrypt()/decrypt() work.
 
     RETURNS
-        bytes -- the agreed session key.
+        bytes -- the agreed session key (identical on both devices).
 
     RAISES
-        Exception to abort (e.g. the fingerprints don't match -> possible MITM).
+        ValueError if the session key is too large for the RSA modulus.
+
+    NOTE
+        The exchange is encrypted but NOT authenticated: an active man in the
+        middle can substitute its own RSA public key (Objective 4g,
+        spoof_key_during_handshake). A short fingerprint both users verify
+        out of band would defeat that.
     """
     if not is_initiator:
         pub, priv = rsa_generate_keypair()                  # ((e, n), (d, n))

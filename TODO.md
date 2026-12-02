@@ -9,7 +9,13 @@ Tick a box when its function is implemented **and** you've seen it work in the a
 The app runs at every stage — an unfinished function just shows a friendly
 `⚠ implement Objective X` message instead of crashing.
 
-Legend:  `[x]` provided / done · `[ ]` you implement.
+Legend:  `[x]` provided / done · `[ ]` you implement (to do).
+
+> **Objective 3 and 4 were reworked.** The **only** code left to write is the
+> nine from-scratch crypto primitives in Objective 3 (AES-128, single DES, RSA).
+> Everything built on top of them — CTR mode, the RSA key exchange, the cipher
+> selector, the attacks, the simulated network — is **provided and tested**.
+> Follow **`docs/crypto_implementation_guide.md`**.
 
 ---
 
@@ -43,40 +49,65 @@ Legend:  `[x]` provided / done · `[ ]` you implement.
 
 ## Objective 3 — Encrypt & decrypt  · `core/objectives/crypto.py`
 
-- [x] key state helpers — `set_session_key()`, `get_session_key()`, `has_session_key()`, `clear_session_key()` *(provided)*
-- [ ] **3a** Generate an encryption key — **`generate_key(passphrase=None) -> bytes`**
-  - [ ] random key when `passphrase is None` (use `secrets`)
-  - [ ] derive a repeatable key from a passphrase (hash / KDF) otherwise
-  - **Done when:** Encryption tab → "Preview generate_key()" shows a key fingerprint.
-- [x] **3b** Exchange the key after the handshake — **`exchange_key(channel, is_initiator, local_key) -> bytes`**
-  - [ ] Level 1: both sides end up with the SAME key (pre-shared, or send it over `channel`)
-  - [ ] Level 2 *(optional)*: real key agreement (RSA / Diffie-Hellman) + a verified fingerprint
-  - **Done when:** after connecting, Encryption tab shows "Key installed · fingerprint …" on both devices (matching).
-- [ ] **3c** Encryption algorithm — **`encrypt(plaintext: bytes) -> bytes`** (reads `get_session_key()`)
-- [ ] **3d** Decryption on the receiver — **`decrypt(ciphertext: bytes) -> bytes | None`** (return `None` to drop bad packets)
-  - **Done when:** a call with the SAME passphrase sounds clear; a DIFFERENT passphrase sounds like noise.
+Selectable voice cipher (**AES-128** or **single DES**, chosen in the Encryption
+tab and propagated to the peer) in **CTR mode**; the session key is exchanged
+with **RSA**. Hybrid keys: a typed passphrase → weak/derived key; blank → strong
+random key.
+
+**Provided (done):**
+
+- [x] key / algorithm / salt state helpers — `set_session_key()`, `get_session_key()`, `has_session_key()`, `clear_session_key()`, `set_algorithm()`, `get_algorithm()`, `set_call_salt()`, `get_call_salt()`
+- [x] **3a** Generate a key — `generate_key(passphrase=None, algorithm=None)` (16 bytes AES / 8 bytes DES; passphrase → SHA-256-derived weak key, `None` → `secrets` random key)
+- [x] **3b** Exchange the key — `exchange_key(channel, is_initiator, local_key)` (RSA-protected; propagates the algorithm + per-call salt)
+- [x] **3c/3d** CTR wrappers — `encrypt()` / `decrypt()` and the explicit-key `encrypt_with()` / `decrypt_with()` (header in clear, payload CTR-encrypted)
+- [x] Encryption-tab cipher selector (AES / DES) wired through the session and the network
+
+**You implement from scratch (no crypto libraries)** — spec in `docs/crypto_implementation_guide.md`:
+
+- [ ] **AES-128**
+  - [ ] `aes_key_expansion(key16) -> list`
+  - [ ] `aes_encrypt_block(block16, round_keys) -> bytes`
+  - [ ] `aes_decrypt_block(block16, round_keys) -> bytes`
+- [ ] **Single DES**
+  - [ ] `des_key_schedule(key8) -> list`
+  - [ ] `des_encrypt_block(block8, subkeys) -> bytes`
+  - [ ] `des_decrypt_block(block8, subkeys) -> bytes`
+- [ ] **RSA**
+  - [ ] `rsa_generate_keypair(bits=1024) -> ((e, n), (d, n))`
+  - [ ] `rsa_encrypt(data, public) -> bytes`
+  - [ ] `rsa_decrypt(data, private) -> bytes`
+- **Self-check:** the known-answer tests in `tests/test_crypto.py` (AES FIPS-197, DES, RSA round-trip) are **skipped** until you finish. Delete a test's `@pytest.mark.skip` decorator and run `python -m pytest tests/test_crypto.py`; green = the primitive is correct.
+- **Done when:** a call with the SAME passphrase sounds clear under both AES and DES; a DIFFERENT passphrase sounds like noise; Encryption tab shows "Key installed · fingerprint …" matching on both devices.
+
+> Until the primitives exist, the app still launches; starting a call shows the friendly `⚠ implement Objective 3` message.
 
 ## Objective 4 — Man in the middle  · `core/objectives/attack.py`
 
-- [x] **4a** Put a third device on the channel — the relay *(provided, `core/attack_session.py`)*
-- [ ] **4b** Spoof the message — **`spoof_message(packet, direction, attacker_key) -> bytes`**
-- [x] **4c** Terminate the connection with the receiver — **`terminate_receiver(victim_channel, target_channel)`**
-- [x] **4d** Terminate the connection with the sender — **`terminate_sender(victim_channel, target_channel)`**
-- [ ] **4e** Alter the message — **`alter_message(packet, direction, attacker_key) -> bytes`**
-- [ ] **4f** Brute force the key — **`brute_force_key(captured_packets) -> bytes | None`**
-- [x] **4g** Spoof the key on the handshake — **`spoof_key_during_handshake(victim_channel, target_channel) -> (key_a, key_b)`**
-  - **Demo goals:**
-    - [ ] with the RIGHT key, Listen mode plays the real voice; with the WRONG key, only noise
-    - [ ] Alter / Spoof visibly change what the victim hears (right key) or corrupt it (wrong key)
+All provided — nothing to implement here. They become fully demonstrable once the
+Objective 3 primitives work.
+
+- [x] **4a** Put a third device on the channel — the relay *(`core/attack_session.py`)*; defaults to a **transparent relay** (`relay_message`) so the recipient hears the sender's real voice
+- [x] **4b** Spoof the message — `spoof_message(packet, direction, attacker_key)`
+- [x] **4c** Terminate the connection with the receiver — `terminate_receiver(victim_channel, target_channel)`
+- [x] **4d** Terminate the connection with the sender — `terminate_sender(victim_channel, target_channel)`
+- [x] **4e** Alter the message — `alter_message(packet, direction, attacker_key)`
+- [x] **4f** Brute force the key — `brute_force_key(captured_packets) -> bytes | None` (algorithm-aware wordlist search; recovers a weak/passphrase key)
+- [x] **4g** RSA key-spoof on the handshake — `spoof_key_during_handshake(victim_channel, target_channel) -> SpoofResult`
+- [x] **Simulated network-password brute force** — `core/net/sim_network.py` (`SimNetwork`, `brute_force_network_password`) + Attack-tab "Join network (brute force)"; the attacker joins from a wordlist with no prior device IPs (in-memory simulation only)
+- [x] **Passive** mode recovers the key and plays the **real decoded voice**; **active** mode defaults to the transparent relay
+  - **Demo goals** (verify in the app once Objective 3 works):
+    - [ ] Passive + weak (passphrase) key: brute force recovers it and you hear the real voice; with a strong (blank-passphrase) key it fails and you hear only noise
+    - [ ] Active (transparent relay): the recipient hears the sender's real voice; Alter / Spoof visibly change it
     - [ ] Terminate buttons drop the chosen side of the call
-    - [ ] Brute force recovers a WEAK key from captured packets; a longer key resists it
-    - [ ] Key-spoof succeeds against an **unauthenticated** exchange — and FAILS once you add the fingerprint check in 3b
+    - [ ] Network brute force joins a weak-password network and fails against a strong one
+    - [ ] RSA key-spoof succeeds against the **unauthenticated** exchange — and would FAIL once a verified key fingerprint is added (stretch goal)
 
 ---
 
 ## Stretch goals (optional)
 
-- [ ] Replace the simple cipher with authenticated encryption (e.g. AES-GCM) in 3c/3d
+- [ ] Replace CTR with authenticated encryption (e.g. AES-GCM) in 3c/3d
+- [ ] Add RSA padding (OAEP) to `rsa_encrypt` / `rsa_decrypt`
 - [ ] Add the spoken-fingerprint check to 3b and demonstrate it defeats 4g
 - [ ] Add a replay-protection window in `decrypt()` (reject old sequence numbers)
-- [ ] Write unit tests for `encrypt`/`decrypt` round-trips and the handshake
+- [ ] Extend the tests for the handshake (CTR / exchange / attack tests already exist in `tests/`)
