@@ -27,6 +27,7 @@ The current key derivation and additive cipher are teaching examples, not
 suitable for real security.
 """
 
+import base64
 import hashlib
 import secrets
 
@@ -53,9 +54,14 @@ def has_session_key() -> bool:
 
 
 def clear_session_key() -> None:
-    """[PROVIDED] Forget the key (called when a call ends)."""
-    global _session_key
+    """[PROVIDED] Forget the key and per-call salt (called when a call ends).
+
+    The selected algorithm is deliberately kept: the user's choice persists
+    across calls.
+    """
+    global _session_key, _call_salt
     _session_key = b""
+    _call_salt = b""
 
 
 # ---- algorithm + per-call salt state ---------------------------------------
@@ -315,15 +321,31 @@ def exchange_key(channel, is_initiator: bool, local_key: bytes) -> bytes:
     RAISES
         Exception to abort (e.g. the fingerprints don't match -> possible MITM).
     """
-    message = {
-        "key": local_key.hex()
-    }
-    if is_initiator:
-        channel.send_json(message)
-        return local_key
-    else:
-        peer_message = channel.recv_json()
-        return bytes.fromhex(peer_message["key"])
+    if not is_initiator:
+        pub, priv = rsa_generate_keypair()                  # ((e, n), (d, n))
+        channel.send_json({"rsa_pub": [pub[0], pub[1]]})
+        m = channel.recv_json()
+        key = rsa_decrypt(base64.b64decode(m["enc_key"]), priv)
+        set_algorithm(m["algo"])
+        set_call_salt(base64.b64decode(m["salt"]))
+        return key
+
+    m = channel.recv_json()
+    pub = (m["rsa_pub"][0], m["rsa_pub"][1])
+    algo = get_algorithm()
+    salt = new_call_salt()
+    modulus_bytes = (pub[1].bit_length() + 7) // 8
+    if len(local_key) >= modulus_bytes:
+        raise ValueError("session key too large for RSA modulus")
+    enc = rsa_encrypt(local_key, pub)
+    channel.send_json({
+        "enc_key": base64.b64encode(enc).decode(),
+        "algo": algo,
+        "salt": base64.b64encode(salt).decode(),
+    })
+    set_call_salt(salt)
+    return local_key
+
 
 # ==========================================================================
 # 3c / 3d -- encrypt & decrypt (CTR mode over the selected block cipher)
