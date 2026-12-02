@@ -80,14 +80,24 @@ def test_run_key_spoof_consumes_spoofresult(monkeypatch):
                                 salt_a=b"a" * 8, salt_b=b"b" * 8)
     monkeypatch.setattr(attack, "spoof_key_during_handshake",
                         lambda v, t: result)
+    # run_key_spoof_on now proxies the handshake on each leg before the key
+    # spoof; stub it so this unit test stays focused on SpoofResult consumption.
+    from core import attack_session as AS
+    handshakes = []
+    monkeypatch.setattr(AS.connection, "perform_handshake",
+                        lambda ch, is_initiator, local_name: handshakes.append(is_initiator))
 
     obj = AttackSession.__new__(AttackSession)
+    obj.spoof_name = "Bob"
     obj._keys = {"victim->target": None, "target->victim": None}
     obj._salts = {"victim->target": None, "target->victim": None}
     obj._spoof_algo = "AES"
     obj.spoof = None
 
-    out = obj.run_key_spoof_on(object(), object())   # must NOT raise TypeError
+    out = obj.run_key_spoof_on(object(), object(), "Alice")  # must NOT raise
+
+    # both legs' handshakes run first: responder toward victim, initiator toward target
+    assert handshakes == [False, True]
 
     assert out is result
     assert obj.spoof is result

@@ -93,14 +93,10 @@ class AttackTab(ctk.CTkScrollableFrame):
         acts = ctk.CTkFrame(mode, fg_color="transparent")
         acts.pack(fill="x", padx=14, pady=(0, 12))
         acts.columnconfigure((0, 1), weight=1)
-        c.ghost_button(acts, "Terminate receiver", self.a.run_terminate_receiver
-                       ).grid(row=0, column=0, sticky="ew", padx=(0, 4), pady=3)
-        c.ghost_button(acts, "Terminate sender", self.a.run_terminate_sender
-                       ).grid(row=0, column=1, sticky="ew", padx=(4, 0), pady=3)
+        c.ghost_button(acts, "Terminate call", self.a.run_terminate_call
+                       ).grid(row=0, column=0, columnspan=2, sticky="ew", pady=3)
         c.ghost_button(acts, "Brute force key", self.a.run_brute_force
-                       ).grid(row=1, column=0, sticky="ew", padx=(0, 4), pady=3)
-        c.ghost_button(acts, "Spoof key", self.a.run_key_spoof
-                       ).grid(row=1, column=1, sticky="ew", padx=(4, 0), pady=3)
+                       ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=3)
 
         # ---- REAL ARP man-in-the-middle (needs sudo + scapy) ----
         real = c.Card(self)
@@ -174,12 +170,14 @@ class AttackTab(ctk.CTkScrollableFrame):
     def on_log(self, line):
         self.log.append(line)
 
-    def on_key_found(self, key):
-        try:
-            text = key.decode("utf-8")
-            self.key_var.set(text)
-        except (UnicodeDecodeError, AttributeError):
-            self.log.append(f"recovered key (hex): {key.hex()}")
+    def on_key_found(self, word):
+        # `word` is the cracked passphrase (str). Fill the Attacker key field with
+        # it; its trace re-derives the same key, ready for listen/alter/spoof.
+        if word:
+            self.key_var.set(word)
+            self.log.append(f"recovered passphrase: {word!r} — auto-filled 'Attacker key'")
+        else:
+            self.log.append("recovered a key with no matching wordlist passphrase")
 
     # -------------------------------------------------------------- refresh
     def refresh(self):

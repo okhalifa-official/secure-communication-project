@@ -100,7 +100,8 @@ class RelaySession:
         # (so the app and the OFF/LISTEN/ALTER/SPOOF paths keep working).
         if self.tool.arm_spoof:
             try:
-                self.tool.run_key_spoof_on(self.victim_ch, self.target_ch)
+                self.tool.run_key_spoof_on(self.victim_ch, self.target_ch,
+                                           self.victim_name)
                 self.tool.log("key spoof armed — holding one key per side")
             except NotImplementedError as e:
                 self.tool._report_once(str(e))
@@ -253,7 +254,14 @@ class AttackSession:
         try:
             if self.mode == LISTEN:
                 self._listen(packet, direction)
-                return packet                                   # read-only
+                # After a key-spoof the two sides hold DIFFERENT keys, so
+                # forwarding the ORIGINAL packet makes the receiver decrypt with
+                # the wrong key and hear noise. Re-encrypt it for the
+                # destination leg so the victims keep hearing each other while
+                # we eavesdrop. Without a spoof they share a key -> forward as-is.
+                if self.spoof is not None:
+                    return self._relay_tap(packet, direction)
+                return packet
             if self.mode == ALTER:
                 return attack.alter_message(packet, direction, self.attacker_key)   # 4e
             if self.mode == SPOOF:
@@ -311,6 +319,20 @@ class AttackSession:
             self._enqueue(plain[HEADER.size:])
 
     # ------------------------------------------------------ button actions
+    def run_terminate_call(self):
+        """Hang up the whole relayed call — drop both the receiver and the
+        sender side (Objectives 4c + 4d)."""
+        with self.lock:
+            s = self.session
+        if s is None:
+            self.log("no active relay to terminate"); return
+        try:
+            attack.terminate_receiver(s.victim_ch, s.target_ch)   # 4c
+            attack.terminate_sender(s.victim_ch, s.target_ch)     # 4d
+            self.log("terminated the call — both sides hung up")
+        except NotImplementedError as e:
+            self._report_once(str(e))
+
     def run_terminate_receiver(self):
         with self.lock:
             s = self.session
@@ -343,26 +365,46 @@ class AttackSession:
         except NotImplementedError as e:
             self._report_once(str(e)); return
         if key is None:
-            self.log("brute force failed — no key found")
+            self.log("brute force failed — key not in the wordlist (strong key?)")
+            return
+        self.attacker_key = key
+        word = self._passphrase_for_key(key)
+        # The 'Attacker key' box is a PASSPHRASE field (it re-hashes its text),
+        # so hand the UI the cracked passphrase word, not the raw key bytes.
+        self.events.put(("key_found", word or ""))
+        if word:
+            self.log(f"brute force SUCCESS — passphrase {word!r}  (key {key.hex()})")
         else:
-            self.attacker_key = key
-            self.events.put(("key_found", key))
-            self.log(f"brute force SUCCESS — recovered key ({len(key)} bytes)")
+            self.log(f"brute force SUCCESS — key {key.hex()}")
+
+    def _passphrase_for_key(self, key):
+        """Which wordlist passphrase produced this key (so we can show/refill it)."""
+        algo = crypto.get_algorithm()
+        for word in sim_network.DEFAULT_WORDLIST:
+            if crypto.generate_key(word, algo) == key:
+                return word
+        return None
 
     def run_key_spoof(self):
-        with self.lock:
-            s = self.session
-        if s is None:
-            self.log("no active relay — key spoof runs during a call"); return
-        try:
-            self.run_key_spoof_on(s.victim_ch, s.target_ch)                   # 4g
-            self.log("key spoof ran — now holding one key per side")
-        except NotImplementedError as e:
-            self._report_once(str(e))
+        # Key-spoof can only run DURING call setup (it stands in for the
+        # handshake + key exchange). Doing it mid-call races the live relay and
+        # breaks the connection, so there is no manual button for it — arm it
+        # with "Arm key-spoof before relay" before the victim connects.
+        self.log("key-spoof runs during setup — enable 'Arm key-spoof before "
+                 "relay' BEFORE the victim connects, not mid-call")
 
-    def run_key_spoof_on(self, victim_ch, target_ch):
-        """Run the 4g handshake spoof against both control channels and store the
-        SpoofResult (keys/salts per leg + the adopted algorithm). Returns it."""
+    def run_key_spoof_on(self, victim_ch, target_ch, victim_name="Unknown"):
+        """Proxy the SETUP on each leg, then hold one key per side.
+
+        Both real sides run perform_handshake() THEN exchange_key(), so we must
+        stand in for the handshake on each leg before the key spoof — otherwise
+        the victim's hello is read as our RSA message and both sides desync.
+        Toward the victim we play the target (our spoof name); toward the target
+        we play the victim (its real name)."""
+        connection.perform_handshake(victim_ch, is_initiator=False,
+                                     local_name=self.spoof_name or "Unknown")
+        connection.perform_handshake(target_ch, is_initiator=True,
+                                     local_name=victim_name or "Unknown")
         result = attack.spoof_key_during_handshake(victim_ch, target_ch)     # 4g
         self.spoof = result
         self._keys = {"victim->target": result.key_a,
