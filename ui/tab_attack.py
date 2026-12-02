@@ -5,13 +5,21 @@ it. Drives its own AttackSession. Use only on your own calls, on your own
 network -- this is a teaching tool.
 """
 
+import threading
+
 import customtkinter as ctk
 
-from core.attack_session import ALTER, LISTEN, OFF, SPOOF
+from core.attack_session import ALTER, LISTEN, OFF, RELAY, SPOOF
 from ui import components as c
 from ui import theme as t
 
-_MODE_LABELS = {"Off": OFF, "Listen": LISTEN, "Alter": ALTER, "Spoof": SPOOF}
+_MODE_LABELS = {
+    "Off": OFF,
+    "Listen": LISTEN,
+    "Transparent (real voice)": RELAY,
+    "Alter": ALTER,
+    "Spoof": SPOOF,
+}
 _MODE_BACK = {v: k for k, v in _MODE_LABELS.items()}
 
 
@@ -23,7 +31,7 @@ class AttackTab(ctk.CTkFrame):
 
     def _build(self):
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(3, weight=1)
+        self.rowconfigure(4, weight=1)
 
         warn = ctk.CTkLabel(self, text="⚠  Man-in-the-middle demo — use only on "
                                       "your own calls, on your own network.",
@@ -53,9 +61,34 @@ class AttackTab(ctk.CTkFrame):
                                        progress_color=t.RED, text_color=t.TEXT)
         self.advertise.grid(row=2, column=0, columnspan=2, sticky="w", padx=14, pady=(12, 14))
 
+        # ---- network crack (join gate) ----
+        net = c.Card(self)
+        net.grid(row=2, column=0, sticky="ew", pady=(0, 10))
+        net.columnconfigure(1, weight=1)
+        c.caption(net, "NETWORK ACCESS", 11, t.FAINT).grid(
+            row=0, column=0, columnspan=3, sticky="w", padx=14, pady=(12, 6))
+        c.field_label(net, "Network password").grid(row=1, column=0, sticky="w", padx=14)
+        self.netpw_var = ctk.StringVar(value="")
+        self.netpw_var.trace_add("write", lambda *_: self.a.set_network_password(self.netpw_var.get()))
+        ctk.CTkEntry(net, textvariable=self.netpw_var, font=t.font(13), height=36,
+                     fg_color=t.FIELD, border_color=t.BORDER, text_color=t.TEXT,
+                     placeholder_text="leave blank to try the default"
+                     ).grid(row=1, column=1, sticky="ew", padx=(10, 10))
+        c.ghost_button(net, "Join network (brute force)", self._crack_network
+                       ).grid(row=1, column=2, sticky="e", padx=(0, 14))
+        self.joined_label = ctk.CTkLabel(net, text="not joined", font=t.font(12, "bold"),
+                                         text_color=t.RED, anchor="w")
+        self.joined_label.grid(row=2, column=0, columnspan=3, sticky="w", padx=14, pady=(8, 0))
+        ctk.CTkLabel(net, text="The attacker cannot relay a victim until it joins the "
+                               "network (cracks the password) — every victim is refused "
+                               "until then.",
+                     font=t.font(11), text_color=t.FAINT, wraplength=500, justify="left",
+                     anchor="w").grid(row=3, column=0, columnspan=3, sticky="w",
+                                       padx=14, pady=(2, 14))
+
         # ---- mode ----
         mode = c.Card(self)
-        mode.grid(row=2, column=0, sticky="ew", pady=(0, 10))
+        mode.grid(row=3, column=0, sticky="ew", pady=(0, 10))
         c.caption(mode, "INTERCEPTION MODE", 11, t.FAINT).pack(anchor="w", padx=14, pady=(12, 6))
         self.seg = ctk.CTkSegmentedButton(
             mode, values=list(_MODE_LABELS.keys()), command=self._set_mode,
@@ -65,10 +98,15 @@ class AttackTab(ctk.CTkFrame):
         self.seg.set("Off")
         self.seg.pack(fill="x", padx=14, pady=(0, 6))
         ctk.CTkLabel(mode, text="Off: relay untouched · Listen: decrypt a copy (passive) "
-                               "· Alter: tamper (4e) · Spoof: replace (4b). "
-                               "Right key → real voice; wrong key → noise.",
+                               "· Transparent: real relayed voice once key-spoof keys "
+                               "exist (arm it below) · Alter: tamper (4e) · Spoof: "
+                               "replace (4b). Right key → real voice; wrong key → noise.",
                      font=t.font(11), text_color=t.FAINT, wraplength=500, justify="left",
-                     anchor="w").pack(anchor="w", padx=14, pady=(0, 10))
+                     anchor="w").pack(anchor="w", padx=14, pady=(0, 6))
+        self.arm_spoof = ctk.CTkSwitch(mode, text="Arm key-spoof before relay (4g)",
+                                       command=self._toggle_arm_spoof, font=t.font(12),
+                                       progress_color=t.RED, text_color=t.TEXT)
+        self.arm_spoof.pack(anchor="w", padx=14, pady=(0, 10))
         acts = ctk.CTkFrame(mode, fg_color="transparent")
         acts.pack(fill="x", padx=14, pady=(0, 12))
         acts.columnconfigure((0, 1), weight=1)
@@ -83,7 +121,7 @@ class AttackTab(ctk.CTkFrame):
 
         # ---- targets ----
         tgt = c.Card(self)
-        tgt.grid(row=3, column=0, sticky="nsew", pady=(0, 10))
+        tgt.grid(row=4, column=0, sticky="nsew", pady=(0, 10))
         tgt.columnconfigure(0, weight=1)
         tgt.rowconfigure(1, weight=1)
         c.caption(tgt, "FORWARD VICTIMS TO — REAL TARGET", 11, t.FAINT).grid(
@@ -97,9 +135,9 @@ class AttackTab(ctk.CTkFrame):
         # ---- stats + log ----
         self.stats = ctk.CTkLabel(self, text="packets intercepted: 0", font=t.mono(11),
                                   text_color=t.MUTED, anchor="w")
-        self.stats.grid(row=4, column=0, sticky="ew", pady=(0, 4))
+        self.stats.grid(row=5, column=0, sticky="ew", pady=(0, 4))
         self.log = c.LogPanel(self, height=120)
-        self.log.grid(row=5, column=0, sticky="ew", pady=(0, 10))
+        self.log.grid(row=6, column=0, sticky="ew", pady=(0, 10))
 
     # -------------------------------------------------------------- actions
     def _toggle_adv(self):
@@ -107,6 +145,14 @@ class AttackTab(ctk.CTkFrame):
 
     def _set_mode(self, label):
         self.a.set_mode(_MODE_LABELS[label])
+
+    def _toggle_arm_spoof(self):
+        self.a.arm_key_spoof(bool(self.arm_spoof.get()))
+
+    def _crack_network(self):
+        # crack_network() iterates a wordlist and must not block the UI thread;
+        # progress/result arrive through the usual session.events log stream.
+        threading.Thread(target=self.a.crack_network, daemon=True).start()
 
     def _pick_target(self, pid):
         peer = next((p for p in self.a.peers() if p["id"] == pid), None)
@@ -132,3 +178,7 @@ class AttackTab(ctk.CTkFrame):
         if self.a.mode != OFF and self.a.intercepted:
             note = f"   |   decoded with key: {self.a.decoded_ok}"
         self.stats.configure(text=f"packets intercepted: {self.a.intercepted}{note}")
+        if self.a.joined:
+            self.joined_label.configure(text="joined ✓", text_color=t.GREEN)
+        else:
+            self.joined_label.configure(text="not joined", text_color=t.RED)
