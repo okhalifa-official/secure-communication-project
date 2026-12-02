@@ -21,6 +21,7 @@ import threading
 import traceback
 import uuid
 
+from core import trace
 from core.net.transport import Channel
 from core.objectives import connection, crypto, voice
 
@@ -113,6 +114,9 @@ class CallSession:
             if peer is None or self.state != IDLE:
                 return
             self.state = OUTGOING
+        trace.emit(trace.NET, f"calling {peer['name']} @ {peer['ip']}:{peer['port']} "
+                              f"(my cipher: {self.algorithm}, "
+                              f"key: {'passphrase' if self.passphrase else 'random/strong'})")
         self.emit("status", f"Sending request to {peer['name']}…")
         threading.Thread(target=self._call, args=(peer,), daemon=True).start()
 
@@ -217,6 +221,7 @@ class CallSession:
             ch, info = self._incoming
             self.state = CONNECTING
         self.emit("request_closed")
+        trace.emit(trace.NET, f"accepted call from {info['name']} @ {info['ip']}")
         self.emit("status", f"Connecting to {info['name']}…")
         audio_sock = voice.open_voice_socket()
         try:
@@ -257,16 +262,24 @@ class CallSession:
                 self.state = CONNECTING
             ch.sock.settimeout(SETUP_TIMEOUT)
 
-            # --- Objective 1d: handshake ---
+            role = "caller" if is_initiator else "responder"
+            # --- handshake ---
             self.emit("status", f"Handshaking with {name}…")
+            trace.emit(trace.NET, f"handshaking with {name} as {role}…")
             hs = connection.perform_handshake(ch, is_initiator, self.name)
+            trace.emit(trace.NET, f"handshake OK · session {hs.session_id or '?'}")
 
-            # --- Objective 3: key generation + exchange ---
+            # --- key generation + exchange (RSA-protected) ---
             self.emit("status", f"Exchanging keys with {name}…")
+            crypto.reset_voice_trace()
             if is_initiator:
                 # the initiator's choice is propagated to the responder by exchange_key
                 crypto.set_algorithm(self.algorithm)
             local_key = crypto.generate_key(self.passphrase or None)
+            if is_initiator:
+                trace.emit(trace.KEY, "caller: generated "
+                           f"{'passphrase-derived (weak)' if self.passphrase else 'random (strong)'}"
+                           f" key → {trace.hx(local_key)}")
             session_key = crypto.exchange_key(ch, is_initiator, local_key)
             crypto.set_session_key(session_key)
 
@@ -282,6 +295,8 @@ class CallSession:
                     return
                 self.state = IN_CALL
                 self.link = link
+            trace.emit(trace.NET, f"call live with {name} @ {ch.peer_ip} · "
+                                  f"voice streaming under {crypto.get_algorithm()}")
             self.emit("status", f"In call with {name} ({ch.peer_ip}). "
                                 f"session {hs.session_id or '?'}")
 
@@ -317,6 +332,7 @@ class CallSession:
             self.channel = None
             self.link = None
             self._incoming = None
+        trace.emit(trace.NET, message)
         self.emit("status", message)
 
     def hang_up(self):

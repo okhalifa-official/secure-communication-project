@@ -1,7 +1,6 @@
 """
-Reusable CustomTkinter widgets shared by the four objective tabs: cards,
-labels, status pills, a device picker, a key field, a log panel and a small
-"objective step" status badge.
+Reusable CustomTkinter widgets shared by the tabs: cards, labels, status
+pills, a device picker, a key field, a log panel, and the live-log sidebar.
 
 Keeping them here means every tab looks the same and no tab re-implements a
 scrollable list or a styled button.
@@ -96,29 +95,6 @@ class StatusPill(ctk.CTkFrame):
         color = t.STATUS_COLORS.get(phase, t.FAINT)
         self._dot.configure(text_color=color)
         self._label.configure(text=text, text_color=color if phase != "idle" else t.MUTED)
-
-
-# --------------------------------------------------------------------------
-# "objective step" badge -- shows whether a step is provided or a TODO
-# --------------------------------------------------------------------------
-
-class StepBadge(ctk.CTkFrame):
-    """One line describing an objective step and whether it's done.
-
-    status: "provided" (plumbing, green check) or "todo" (student stub, amber).
-    """
-
-    def __init__(self, master, code, title, status="todo"):
-        super().__init__(master, fg_color="transparent")
-        done = status == "provided"
-        mark = "✓" if done else "○"
-        color = t.GREEN if done else t.AMBER
-        ctk.CTkLabel(self, text=mark, font=t.font(13, "bold"), text_color=color,
-                     width=18).pack(side="left", padx=(0, 8))
-        ctk.CTkLabel(self, text=code, font=t.mono(11, "bold"), text_color=t.FAINT,
-                     width=34, anchor="w").pack(side="left")
-        ctk.CTkLabel(self, text=title, font=t.font(12), text_color=t.TEXT,
-                     anchor="w", justify="left").pack(side="left", padx=(6, 0))
 
 
 # --------------------------------------------------------------------------
@@ -258,3 +234,70 @@ class LogPanel(ctk.CTkTextbox):
         self.configure(state="normal")
         self.delete("1.0", "end")
         self.configure(state="disabled")
+
+
+# --------------------------------------------------------------------------
+# live-log sidebar (global activity trace, colored by category)
+# --------------------------------------------------------------------------
+
+# category -> line color (keys match core.trace categories)
+_LOG_COLORS = {
+    "SYSTEM": t.FAINT,
+    "NET": t.CYAN,
+    "KEX": t.ACCENT,
+    "KEY": t.GREEN,
+    "CIPHER": t.AMBER,
+    "VOICE": t.MUTED,
+    "ATTACK": t.RED,
+}
+
+
+class LogSidebar(ctk.CTkFrame):
+    """A tall, scrolling activity log shown beside the tabs. Each line is
+    timestamp + category + message, colored by category. append() is called
+    from the UI thread as the trace queue is drained."""
+
+    def __init__(self, master, width=330):
+        super().__init__(master, fg_color=t.CARD, border_color=t.BORDER,
+                         border_width=1, corner_radius=14, width=width)
+        self.grid_propagate(False)
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(1, weight=1)
+
+        head = ctk.CTkFrame(self, fg_color="transparent")
+        head.grid(row=0, column=0, sticky="ew", padx=12, pady=(12, 6))
+        head.columnconfigure(0, weight=1)
+        ctk.CTkLabel(head, text="LIVE LOG", font=t.font(12, "bold"),
+                     text_color=t.HEAD, anchor="w").grid(row=0, column=0, sticky="w")
+        ghost_button(head, "Clear", self.clear, width=58, height=26).grid(row=0, column=1)
+
+        self.box = ctk.CTkTextbox(self, fg_color=t.BG, text_color=t.MUTED,
+                                  font=t.mono(10), corner_radius=10, border_width=1,
+                                  border_color=t.BORDER, wrap="word")
+        self.box.grid(row=1, column=0, sticky="nsew", padx=12, pady=(0, 12))
+        for cat, color in _LOG_COLORS.items():
+            try:
+                self.box.tag_config(cat, foreground=color)
+            except Exception:
+                pass
+        self.box.configure(state="disabled")
+
+        self._empty = True
+
+    def append(self, ts, category, message):
+        self.box.configure(state="normal")
+        if self._empty:
+            self._empty = False
+        line = f"{ts}  {category:<6} {message}\n"
+        try:
+            self.box.insert("end", line, category)
+        except Exception:
+            self.box.insert("end", line)
+        self.box.see("end")
+        self.box.configure(state="disabled")
+
+    def clear(self):
+        self.box.configure(state="normal")
+        self.box.delete("1.0", "end")
+        self.box.configure(state="disabled")
+        self._empty = True

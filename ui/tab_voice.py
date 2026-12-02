@@ -1,6 +1,6 @@
 """
-Tab 2 -- Voice (Objective 2). Shows the live call status, the mute control, and
-the packet geometry the audio plumbing uses. Reflects the shared CallSession.
+Voice tab. Shows the live call status, the mute control, and the packet
+geometry the audio plumbing uses. Reflects the shared CallSession.
 """
 
 import customtkinter as ctk
@@ -57,24 +57,6 @@ class VoiceTab(ctk.CTkFrame):
             ctk.CTkLabel(line, text=v, font=t.mono(12), text_color=t.TEXT,
                          anchor="w", justify="left").pack(side="left")
         ctk.CTkFrame(info, fg_color="transparent", height=8).pack()
-
-        # ---- objective steps ----
-        steps = c.Card(self)
-        steps.grid(row=2, column=0, sticky="ew")
-        c.caption(steps, "OBJECTIVE 2 · SEND & RECEIVE VOICE PACKETS", 11, t.FAINT).pack(
-            anchor="w", padx=14, pady=(12, 6))
-        for code, title, status in (
-            ("2a", "Divide live audio into packets", "provided"),
-            ("2b", "Send packets in order (A → B)", "provided"),
-            ("2c", "Receive packets in the same order", "provided"),
-            ("2d", "Turn the packets back into voice", "provided"),
-        ):
-            c.StepBadge(steps, code, title, status).pack(anchor="w", padx=14, pady=1)
-        ctk.CTkLabel(steps, text="All four steps are device-I/O plumbing, provided in "
-                                "core/net/audio_io.py. The encrypt/decrypt step between "
-                                "capture and the network is Objective 3.",
-                     font=t.font(11), text_color=t.FAINT, wraplength=520, justify="left",
-                     anchor="w").pack(anchor="w", padx=14, pady=(6, 12))
 
     def _toggle_mute(self):
         # switch ON  = mic on  = not muted

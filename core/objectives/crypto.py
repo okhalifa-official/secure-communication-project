@@ -40,6 +40,21 @@ import base64
 import hashlib
 import secrets
 
+from core import trace
+
+# How many voice packets to log in FULL per direction before switching to a
+# periodic running count (so a live call doesn't flood the log). Reset each
+# call by reset_voice_trace().
+_VOICE_TRACE_FULL = 3
+_VOICE_TRACE_EVERY = 250
+_voice_trace = {"send": 0, "recv": 0}
+
+
+def reset_voice_trace() -> None:
+    """[PLUMBING] Start a fresh per-call voice-log budget (called at call start)."""
+    _voice_trace["send"] = 0
+    _voice_trace["recv"] = 0
+
 # ---- session key state (PROVIDED -- do not change the names) -------------
 # encrypt()/decrypt() read this; exchange_key()/generate_key() set it via
 # set_session_key(). Empty bytes means "no key yet".
@@ -50,6 +65,9 @@ def set_session_key(key: bytes) -> None:
     """[PROVIDED] Install the shared key that encrypt()/decrypt() will use."""
     global _session_key
     _session_key = bytes(key)
+    trace.emit(trace.KEY, f"session key installed: {trace.hx(_session_key)} "
+                          f"({len(_session_key)} bytes) · fingerprint "
+                          f"{trace.fingerprint(_session_key)}")
 
 
 def get_session_key() -> bytes:
@@ -87,7 +105,12 @@ def set_algorithm(name: str) -> None:
     global _algorithm
     if name not in ALGO_BLOCK:
         raise ValueError(f"Unknown algorithm {name!r}; expected 'AES' or 'DES'")
+    changed = name != _algorithm
     _algorithm = name
+    if changed:
+        trace.emit(trace.CIPHER, f"cipher set to {name} "
+                                 f"({ALGO_KEYLEN[name]}-byte key, "
+                                 f"{ALGO_BLOCK[name]}-byte block)")
 
 
 def get_algorithm() -> str:
@@ -843,22 +866,39 @@ def exchange_key(channel, is_initiator: bool, local_key: bytes) -> bytes:
         out of band would defeat that.
     """
     if not is_initiator:
+        trace.emit(trace.KEX, "responder: generating RSA keypair…")
         pub, priv = rsa_generate_keypair()                  # ((e, n), (d, n))
+        trace.emit(trace.KEX, f"responder: RSA public key e={pub[0]} "
+                              f"n={trace.hx_int(pub[1])}; sending it to the caller")
         channel.send_json({"rsa_pub": [pub[0], pub[1]]})
         m = channel.recv_json()
-        key = rsa_decrypt(base64.b64decode(m["enc_key"]), priv)
+        enc = base64.b64decode(m["enc_key"])
+        trace.emit(trace.KEX, f"responder: received RSA-encrypted session key "
+                              f"{trace.hx(enc)} ({len(enc)} bytes)")
+        key = rsa_decrypt(enc, priv)
+        trace.emit(trace.KEX, f"responder: RSA-decrypted session key → "
+                              f"{trace.hx(key)} ({len(key)} bytes)")
         set_algorithm(m["algo"])
         set_call_salt(base64.b64decode(m["salt"]))
+        trace.emit(trace.KEX, f"responder: adopted caller's cipher={m['algo']} "
+                              f"salt={trace.hx(base64.b64decode(m['salt']))}")
         return key
 
     m = channel.recv_json()
     pub = (m["rsa_pub"][0], m["rsa_pub"][1])
+    trace.emit(trace.KEX, f"caller: received RSA public key e={pub[0]} "
+                          f"n={trace.hx_int(pub[1])}")
     algo = get_algorithm()
     salt = new_call_salt()
     modulus_bytes = (pub[1].bit_length() + 7) // 8
     if len(local_key) >= modulus_bytes:
         raise ValueError("session key too large for RSA modulus")
+    trace.emit(trace.KEX, f"caller: session key {trace.hx(local_key)} "
+                          f"({len(local_key)} bytes) · minted salt "
+                          f"{trace.hx(salt)}")
     enc = rsa_encrypt(local_key, pub)
+    trace.emit(trace.KEX, f"caller: RSA-encrypted the key → {trace.hx(enc)} "
+                          f"({len(enc)} bytes); sending with cipher={algo}")
     channel.send_json({
         "enc_key": base64.b64encode(enc).decode(),
         "algo": algo,
@@ -928,6 +968,36 @@ def decrypt_with(packet: bytes, key: bytes, algo: str, salt: bytes):
     return _ctr_xor(packet, key, algo, salt)
 
 
+def _trace_voice(direction, packet_in, packet_out, key, algo, salt):
+    """[PLUMBING] Throttled per-packet log: the first few packets of each call
+    in full (seq, counter block, keystream, payload before/after), then a
+    periodic running count so a live call doesn't flood the log."""
+    n = _voice_trace[direction]
+    _voice_trace[direction] = n + 1
+    verb = "encrypt" if direction == "send" else "decrypt"
+    if n < _VOICE_TRACE_FULL:
+        block_size = ALGO_BLOCK[algo]
+        seq = int.from_bytes(packet_in[:_HEADER_BYTES], "big")
+        base = int.from_bytes(salt, "big") * (2 ** 32) + (seq & 0xFFFFFFFF)
+        ctr0 = (base * BLOCKS_PER_PACKET) % (2 ** (8 * block_size))
+        ctr0_bytes = ctr0.to_bytes(block_size, "big")
+        ks0 = _block_encryptor(algo, key)(ctr0_bytes)
+        pin = packet_in[_HEADER_BYTES:_HEADER_BYTES + 4]
+        pout = packet_out[_HEADER_BYTES:_HEADER_BYTES + 4]
+        # full counter/keystream block (short enough) so each packet is
+        # visibly distinct -- the low bytes carry the per-packet counter.
+        trace.emit(trace.VOICE,
+                   f"{verb} pkt#{seq} [{algo}] ctr0={trace.hx(ctr0_bytes, block_size)} "
+                   f"keystream0={trace.hx(ks0, block_size)} payload "
+                   f"{trace.hx(pin, 4)}→{trace.hx(pout, 4)}")
+    elif n == _VOICE_TRACE_FULL:
+        trace.emit(trace.VOICE, f"…{verb}ing further {algo} packets (1 log line "
+                                f"every {_VOICE_TRACE_EVERY})")
+    elif n % _VOICE_TRACE_EVERY == 0:
+        trace.emit(trace.VOICE, f"{verb}ed {n} {algo} packets so far "
+                                f"(salt {trace.hx(salt)})")
+
+
 def encrypt(plaintext: bytes) -> bytes:
     """
     Encrypt one outgoing packet with the session key, selected algorithm and
@@ -936,7 +1006,10 @@ def encrypt(plaintext: bytes) -> bytes:
     key = get_session_key()
     if not key:
         raise ValueError("Cannot encrypt without an installed session key")
-    return encrypt_with(plaintext, key, get_algorithm(), get_call_salt())
+    algo, salt = get_algorithm(), get_call_salt()
+    out = encrypt_with(plaintext, key, algo, salt)
+    _trace_voice("send", plaintext, out, key, algo, salt)
+    return out
 
 
 def decrypt(ciphertext: bytes) -> bytes | None:
@@ -947,4 +1020,8 @@ def decrypt(ciphertext: bytes) -> bytes | None:
     key = get_session_key()
     if not key:
         return None
-    return decrypt_with(ciphertext, key, get_algorithm(), get_call_salt())
+    algo, salt = get_algorithm(), get_call_salt()
+    out = decrypt_with(ciphertext, key, algo, salt)
+    if out is not None:
+        _trace_voice("recv", ciphertext, out, key, algo, salt)
+    return out

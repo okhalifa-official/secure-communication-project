@@ -1,20 +1,24 @@
 """
-The main application window: a single window with four tabs, one per project
-objective:
+The main application window: a header, four tabs, and a live activity log
+pinned to the right so you can watch exactly what the app does.
 
-    Connect     Objective 1  -- find devices and open a call
-    Voice       Objective 2  -- the live audio stream + packet view
-    Encryption  Objective 3  -- the key and the cipher
-    Attack      Objective 4  -- the man-in-the-middle tool
+    Connect     name/visibility, the cipher + key to use, who's on the network
+    Voice       the live audio stream + packet geometry
+    Encryption  the session key status + key preview
+    Attack      the man-in-the-middle tool
 
 The Connect / Voice / Encryption tabs share one CallSession (this device as a
 caller/callee). The Attack tab drives its own AttackSession (this device acting
 as the man in the middle). A single poll loop drains both controllers' event
-queues and refreshes the tabs, so all UI updates happen on the Tk thread.
+queues and the core.trace bus, refreshes the tabs, and streams every step into
+the LIVE LOG sidebar, so all UI updates happen on the Tk thread.
 """
+
+import queue
 
 import customtkinter as ctk
 
+from core import trace
 from core.attack_session import AttackSession
 from core.session import CallSession
 from ui import components as c
@@ -31,14 +35,23 @@ class AppWindow(ctk.CTk):
         t.init(self)
         self.configure(fg_color=t.BG)
         self.title("SecureComm — Secure Communication Project")
-        self.minsize(560, 720)
-        self.geometry("600x820")
+        self.minsize(900, 720)
+        self.geometry("1000x840")
 
         self.session = CallSession(name)
         self.attack = AttackSession()
 
+        # One shared passphrase variable so the cipher+key set on the Connect
+        # tab and the preview on the Encryption tab always agree.
+        self.key_var = ctk.StringVar(value="")
+        self.key_var.trace_add(
+            "write", lambda *_: self.session.set_passphrase(self.key_var.get()))
+
         self._build_header()
-        self._build_tabs()
+        self._build_body()
+
+        trace.emit(trace.SYSTEM, f"SecureComm ready · this device: "
+                                 f"{self.session.name} @ {self.session.local_ip()}")
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self._poll()
@@ -51,30 +64,39 @@ class AppWindow(ctk.CTk):
         left.pack(side="left", anchor="w")
         ctk.CTkLabel(left, text="SecureComm", font=t.font(22, "bold"),
                      text_color=t.HEAD).pack(anchor="w")
-        ctk.CTkLabel(left, text="Encrypted voice over the local network · "
-                               "security course project",
+        ctk.CTkLabel(left, text="Encrypted live voice over the local network",
                      font=t.font(12), text_color=t.MUTED).pack(anchor="w")
         self.pill = c.StatusPill(bar, "Idle", "idle")
         self.pill.pack(side="right", anchor="e")
 
-    # ----------------------------------------------------------------- tabs
-    def _build_tabs(self):
+    # ----------------------------------------------------------------- body
+    def _build_body(self):
+        body = ctk.CTkFrame(self, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=20, pady=(6, 18))
+        body.columnconfigure(0, weight=1)   # tabs grow
+        body.columnconfigure(1, weight=0)   # log sidebar fixed width
+        body.rowconfigure(0, weight=1)
+        self._build_tabs(body)
+        self.logbar = c.LogSidebar(body, width=340)
+        self.logbar.grid(row=0, column=1, sticky="ns", padx=(14, 0))
+
+    def _build_tabs(self, parent):
         self.tabs = ctk.CTkTabview(
-            self, fg_color=t.CARD, segmented_button_fg_color=t.FIELD,
+            parent, fg_color=t.CARD, segmented_button_fg_color=t.FIELD,
             segmented_button_selected_color=t.ACCENT,
             segmented_button_selected_hover_color=t.ACCENT_HI,
             segmented_button_unselected_color=t.FIELD,
             segmented_button_unselected_hover_color=t.FIELD_HI,
             text_color=t.HEAD, border_color=t.BORDER, border_width=1,
             corner_radius=14)
-        self.tabs.pack(fill="both", expand=True, padx=20, pady=(6, 18))
-        for name in ("1 · Connect", "2 · Voice", "3 · Encryption", "4 · Attack"):
+        self.tabs.grid(row=0, column=0, sticky="nsew")
+        for name in ("Connect", "Voice", "Encryption", "Attack"):
             self.tabs.add(name)
 
-        self.connect_tab = ConnectTab(self.tabs.tab("1 · Connect"), self.session)
-        self.voice_tab = VoiceTab(self.tabs.tab("2 · Voice"), self.session)
-        self.crypto_tab = EncryptionTab(self.tabs.tab("3 · Encryption"), self.session)
-        self.attack_tab = AttackTab(self.tabs.tab("4 · Attack"), self.attack)
+        self.connect_tab = ConnectTab(self.tabs.tab("Connect"), self.session, self.key_var)
+        self.voice_tab = VoiceTab(self.tabs.tab("Voice"), self.session)
+        self.crypto_tab = EncryptionTab(self.tabs.tab("Encryption"), self.session, self.key_var)
+        self.attack_tab = AttackTab(self.tabs.tab("Attack"), self.attack)
         for widget in (self.connect_tab, self.voice_tab, self.crypto_tab, self.attack_tab):
             widget.pack(fill="both", expand=True)
 
@@ -101,8 +123,18 @@ class AppWindow(ctk.CTk):
                 break
             if kind == "log":
                 self.attack_tab.on_log(args[0])
+                self.logbar.append(_now(), trace.ATTACK, args[0])
             elif kind == "key_found":
                 self.attack_tab.on_key_found(args[0])
+        # drain the global trace bus into the sidebar
+        while True:
+            try:
+                ts, category, message = trace.EVENTS.get_nowait()
+            except queue.Empty:
+                break
+            except Exception:
+                break
+            self.logbar.append(ts, category, message)
 
         text, phase = self.session.pill()
         self.pill.set(text, phase)
@@ -117,3 +149,8 @@ class AppWindow(ctk.CTk):
             self.attack.close()
         finally:
             self.destroy()
+
+
+def _now():
+    import time
+    return time.strftime("%H:%M:%S")

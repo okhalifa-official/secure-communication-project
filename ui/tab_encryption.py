@@ -1,7 +1,9 @@
 """
-Tab 3 -- Encryption (Objective 3). Holds the shared passphrase used to derive
-the session key, previews your generate_key(), and shows whether a key is
-currently installed. The actual cipher lives in core/objectives/crypto.py.
+Encryption tab. A read-only view of the crypto in use: the selected cipher,
+a preview of the key your passphrase derives, and whether a live session key is
+installed. The cipher and key are CHOSEN on the Connect tab (before a call);
+this tab just shows what they resolve to. The ciphers live in
+core/objectives/crypto.py.
 """
 
 import hashlib
@@ -15,100 +17,76 @@ from ui import theme as t
 
 
 class EncryptionTab(ctk.CTkFrame):
-    def __init__(self, master, session):
+    def __init__(self, master, session, key_var):
         super().__init__(master, fg_color="transparent")
         self.s = session
+        self.key_var = key_var
         self._build()
 
     def _build(self):
         self.columnconfigure(0, weight=1)
 
-        # ---- shared key card ----
-        key = c.Card(self)
-        key.grid(row=0, column=0, sticky="ew", pady=(12, 10))
-        key.columnconfigure(0, weight=1)
-        c.caption(key, "SHARED KEY", 11, t.FAINT).grid(row=0, column=0, sticky="w",
-                                                       padx=14, pady=(12, 2))
-        ctk.CTkLabel(key, text="Both devices must enter the SAME passphrase (for the "
-                              "simple pre-shared scheme). It is fed to generate_key().",
-                     font=t.font(12), text_color=t.MUTED, anchor="w", justify="left",
-                     wraplength=520).grid(row=1, column=0, sticky="w", padx=14, pady=(0, 8))
-        self.key_var = ctk.StringVar(value="")
-        self.key_var.trace_add("write", lambda *_: self.s.set_passphrase(self.key_var.get()))
-        c.KeyField(key, self.key_var, placeholder="Shared passphrase").grid(
-            row=2, column=0, sticky="ew", padx=14, pady=(0, 10))
-        c.primary_button(key, "Preview generate_key()", self._preview).grid(
-            row=3, column=0, sticky="w", padx=14, pady=(0, 6))
-        self.preview = ctk.CTkLabel(key, text="", font=t.mono(11), text_color=t.MUTED,
-                                    anchor="w", justify="left", wraplength=520)
-        self.preview.grid(row=4, column=0, sticky="w", padx=14, pady=(0, 12))
-
-        # ---- algorithm ----
+        # ---- selected cipher ----
         algo = c.Card(self)
-        algo.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        algo.grid(row=0, column=0, sticky="ew", pady=(12, 10))
         algo.columnconfigure(0, weight=1)
-        c.caption(algo, "ALGORITHM", 11, t.FAINT).grid(row=0, column=0, sticky="w",
-                                                      padx=14, pady=(12, 6))
-        self.algo_seg = ctk.CTkSegmentedButton(
-            algo, values=["AES", "DES"], command=self.s.set_algorithm,
-            fg_color=t.FIELD, selected_color=t.RED, selected_hover_color=t.RED_HI,
-            unselected_color=t.FIELD, unselected_hover_color=t.FIELD_HI,
-            text_color=t.TEXT)
-        self.algo_seg.set(self.s.algorithm)
-        self.algo_seg.grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 6))
-        ctk.CTkLabel(algo, text="The caller's choice is sent to the other device during "
-                               "key exchange. Locked while a call is active.",
-                     font=t.font(11), text_color=t.FAINT, wraplength=520, justify="left",
+        c.caption(algo, "SELECTED CIPHER", 11, t.FAINT).grid(row=0, column=0, sticky="w",
+                                                            padx=14, pady=(12, 2))
+        self.algo_label = ctk.CTkLabel(algo, text="AES", font=t.font(16, "bold"),
+                                       text_color=t.HEAD, anchor="w")
+        self.algo_label.grid(row=1, column=0, sticky="w", padx=14, pady=(0, 2))
+        ctk.CTkLabel(algo, text="Chosen on the Connect tab. The caller's choice is sent to "
+                               "the other device during the RSA key exchange, so both "
+                               "devices use the same cipher. Locked during a call.",
+                     font=t.font(11), text_color=t.FAINT, wraplength=430, justify="left",
                      anchor="w").grid(row=2, column=0, sticky="w", padx=14, pady=(0, 12))
 
-        # ---- key status ----
+        # ---- key preview ----
+        key = c.Card(self)
+        key.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        key.columnconfigure(0, weight=1)
+        c.caption(key, "KEY PREVIEW", 11, t.FAINT).grid(row=0, column=0, sticky="w",
+                                                       padx=14, pady=(12, 2))
+        self.preview = ctk.CTkLabel(key, text="", font=t.mono(11), text_color=t.MUTED,
+                                    anchor="w", justify="left", wraplength=430)
+        self.preview.grid(row=1, column=0, sticky="w", padx=14, pady=(0, 12))
+
+        # ---- session key status ----
         status = c.Card(self)
-        status.grid(row=2, column=0, sticky="ew", pady=(0, 10))
+        status.grid(row=2, column=0, sticky="ew")
         status.columnconfigure(0, weight=1)
         c.caption(status, "SESSION KEY", 11, t.FAINT).grid(row=0, column=0, sticky="w",
                                                           padx=14, pady=(12, 2))
         self.key_status = ctk.CTkLabel(status, text="No session key installed yet.",
                                        font=t.font(13, "bold"), text_color=t.MUTED, anchor="w")
-        self.key_status.grid(row=1, column=0, sticky="w", padx=14, pady=(0, 12))
+        self.key_status.grid(row=1, column=0, sticky="w", padx=14, pady=(0, 2))
+        ctk.CTkLabel(status, text="Installed automatically once a call's key exchange "
+                               "finishes; cleared when the call ends. Watch the LIVE LOG "
+                               "to see the exchange step by step.",
+                     font=t.font(11), text_color=t.FAINT, wraplength=430, justify="left",
+                     anchor="w").grid(row=2, column=0, sticky="w", padx=14, pady=(0, 12))
 
-        # ---- objective steps ----
-        steps = c.Card(self)
-        steps.grid(row=3, column=0, sticky="ew")
-        c.caption(steps, "OBJECTIVE 3 · ENCRYPT & DECRYPT", 11, t.FAINT).pack(
-            anchor="w", padx=14, pady=(12, 6))
-        for code, title in (
-            ("3a", "Generate an encryption key"),
-            ("3b", "Send / exchange the key after the handshake"),
-            ("3c", "Encryption algorithm"),
-            ("3d", "Decryption on the receiver"),
-        ):
-            c.StepBadge(steps, code, title, "todo").pack(anchor="w", padx=14, pady=1)
-        ctk.CTkLabel(steps, text="Flow:  handshake (1d) → exchange_key (3b) → "
-                                "set_session_key → every packet uses encrypt()/decrypt().",
-                     font=t.font(11), text_color=t.FAINT, wraplength=520, justify="left",
-                     anchor="w").pack(anchor="w", padx=14, pady=(6, 12))
-
-    def _preview(self):
+    def _preview_text(self):
+        idle = self.s.state == IDLE
+        algo = self.s.algorithm if idle else crypto.get_algorithm()
         phrase = self.key_var.get() or None
+        if phrase is None:
+            length = crypto.ALGO_KEYLEN[algo]
+            return (f"strong random {algo} key · {length} bytes · new each call",
+                    t.GREEN)
         try:
-            k = crypto.generate_key(phrase)
+            k = crypto.generate_key(phrase, algo)
         except NotImplementedError:
-            self.preview.configure(
-                text="generate_key() is not implemented yet (Objective 3a).",
-                text_color=t.AMBER)
-            return
+            return ("generate_key() not implemented yet.", t.AMBER)
         fp = hashlib.sha256(k).hexdigest()[:16]
-        self.preview.configure(
-            text=f"key: {len(k)} bytes   fingerprint: {fp}", text_color=t.GREEN)
+        return (f"weak {algo} key · {len(k)} bytes · {k.hex()}\nfingerprint {fp}", t.AMBER)
 
     def refresh(self):
-        # Idle: show/edit the user's choice. In a call: lock it and show the cipher
-        # actually in use (a responder adopts the caller's algorithm in exchange_key).
         idle = self.s.state == IDLE
         shown = self.s.algorithm if idle else crypto.get_algorithm()
-        if self.algo_seg.get() != shown:
-            self.algo_seg.set(shown)
-        self.algo_seg.configure(state="normal" if idle else "disabled")
+        self.algo_label.configure(text=shown)
+        text, color = self._preview_text()
+        self.preview.configure(text=text, text_color=color)
         if crypto.has_session_key():
             fp = hashlib.sha256(crypto.get_session_key()).hexdigest()[:16]
             self.key_status.configure(text=f"\U0001F512  Key installed · fingerprint {fp}",

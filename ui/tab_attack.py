@@ -1,8 +1,8 @@
 """
-Tab 4 -- Attack (Objective 4). The man-in-the-middle tool: advertise under a
-chosen name, relay a victim's call to a real target, and listen / alter / spoof
-it. Drives its own AttackSession. Use only on your own calls, on your own
-network -- this is a teaching tool.
+Attack tab. The man-in-the-middle tool: advertise under a chosen name, relay a
+victim's call to a real target, and listen / alter / spoof it. Drives its own
+AttackSession. Use only on your own calls, on your own network -- this is a
+teaching tool.
 """
 
 import threading
@@ -100,24 +100,24 @@ class AttackTab(ctk.CTkFrame):
         self.seg.pack(fill="x", padx=14, pady=(0, 6))
         ctk.CTkLabel(mode, text="Off: relay untouched · Listen: decrypt a copy (passive) "
                                "· Transparent: real relayed voice once key-spoof keys "
-                               "exist (arm it below) · Alter: tamper (4e) · Spoof: "
-                               "replace (4b). Right key → real voice; wrong key → noise.",
+                               "exist (arm it below) · Alter: tamper · Spoof: replace. "
+                               "Right key → real voice; wrong key → noise.",
                      font=t.font(11), text_color=t.FAINT, wraplength=500, justify="left",
                      anchor="w").pack(anchor="w", padx=14, pady=(0, 6))
-        self.arm_spoof = ctk.CTkSwitch(mode, text="Arm key-spoof before relay (4g)",
+        self.arm_spoof = ctk.CTkSwitch(mode, text="Arm key-spoof before relay",
                                        command=self._toggle_arm_spoof, font=t.font(12),
                                        progress_color=t.RED, text_color=t.TEXT)
         self.arm_spoof.pack(anchor="w", padx=14, pady=(0, 10))
         acts = ctk.CTkFrame(mode, fg_color="transparent")
         acts.pack(fill="x", padx=14, pady=(0, 12))
         acts.columnconfigure((0, 1), weight=1)
-        c.ghost_button(acts, "Terminate receiver (4c)", self.a.run_terminate_receiver
+        c.ghost_button(acts, "Terminate receiver", self.a.run_terminate_receiver
                        ).grid(row=0, column=0, sticky="ew", padx=(0, 4), pady=3)
-        c.ghost_button(acts, "Terminate sender (4d)", self.a.run_terminate_sender
+        c.ghost_button(acts, "Terminate sender", self.a.run_terminate_sender
                        ).grid(row=0, column=1, sticky="ew", padx=(4, 0), pady=3)
-        c.ghost_button(acts, "Brute force key (4f)", self.a.run_brute_force
+        c.ghost_button(acts, "Brute force key", self.a.run_brute_force
                        ).grid(row=1, column=0, sticky="ew", padx=(0, 4), pady=3)
-        c.ghost_button(acts, "Spoof key (4g)", self.a.run_key_spoof
+        c.ghost_button(acts, "Spoof key", self.a.run_key_spoof
                        ).grid(row=1, column=1, sticky="ew", padx=(4, 0), pady=3)
 
         # ---- targets ----
