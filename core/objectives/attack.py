@@ -3,12 +3,12 @@ Objective 4 -- Man in the middle: passive and active attacks.
 
     4a  put a third device on the channel ........ [PROVIDED] (the relay, in
                                                     core/attack_session.py)
-    4b  spoof the message ........................ [TODO] spoof_message()
-    4c  terminate the connection with the receiver [TODO] terminate_receiver()
-    4d  terminate the connection with the sender . [TODO] terminate_sender()
-    4e  alter the message ........................ [TODO] alter_message()
-    4f  brute force the key ...................... [TODO] brute_force_key()
-    4g  spoof the key on the handshake ........... [TODO] spoof_key_during_handshake()
+    4b  spoof the message ........................ [PROVIDED] spoof_message()
+    4c  terminate the connection with the receiver [PROVIDED] terminate_receiver()
+    4d  terminate the connection with the sender . [PROVIDED] terminate_sender()
+    4e  alter the message ........................ [PROVIDED] alter_message()
+    4f  brute force the key ...................... [PROVIDED] brute_force_key()
+    4g  spoof the key on the handshake ........... [PROVIDED] spoof_key_during_handshake()
 
 HOW THE ATTACK IS STAGED (provided):
     The attacker advertises itself on the LAN under a chosen name (e.g. "Bob").
@@ -49,36 +49,21 @@ API AVAILABLE TO YOU (in every function below)
 
 
 # ==========================================================================
-# 4b -- spoof the message                                             [TODO]
+# 4a -- transparent active relay
 # ==========================================================================
 
-from core.objectives.crypto import generate_key
 import array
-from core.objectives.voice import packetize, depacketize
-
-import wave
 import struct
-from pathlib import Path
+import sys
+import wave
+from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 
-def _encrypt_with_key(data: bytes, key: bytes) -> bytes:
-    if not key:
-        raise ValueError("Attacker key cannot be empty")
+from core.objectives import crypto
+from core.objectives.voice import depacketize, packetize
+from core.net import sim_network
 
-    return bytes(
-        (byte + key[i % len(key)]) % 256
-        for i, byte in enumerate(data)
-    )
-
-
-def _decrypt_with_key(data: bytes, key: bytes) -> bytes:
-    if not key:
-        raise ValueError("Attacker key cannot be empty")
-
-    return bytes(
-        (byte - key[i % len(key)]) % 256
-        for i, byte in enumerate(data)
-    )
 
 @lru_cache(maxsize=1)
 def _load_attack_audio():
@@ -122,9 +107,37 @@ def _sound_frame(sequence, pcm_length):
 
     return (audio * repeats)[start:start + pcm_length]
 
+
+def relay_message(packet: bytes, key_in: bytes, key_out: bytes, algo: str,
+                  salt_in: bytes, salt_out: bytes, direction=None) -> bytes:
+    """[Objective 4a] The TRANSPARENT active relay -- the default active attack.
+
+    Decrypt the packet with the SOURCE side's (key_in, salt_in); if the cipher
+    cannot (wrong size / empty key -> crypto.decrypt_with returns None) forward
+    the packet unchanged. Otherwise re-encrypt the recovered CLEAR packet with
+    the DESTINATION side's (key_out, salt_out) and return that.
+
+    With equal keys/salts this is a faithful pass-through, so the recipient
+    hears the SENDER's real voice -- exactly the point of being in the middle.
+    After a key-spoof (4g) key_in != key_out, so the relay bridges the two
+    independent call keys the attacker holds, one per side.
+
+    `direction` ("victim->target"/"target->victim") is INFORMATIONAL only; which
+    key/salt pair to use for each side is decided by the caller via the params.
+    """
+    clear_packet = crypto.decrypt_with(packet, key_in, algo, salt_in)
+    if clear_packet is None:
+        return packet
+    return crypto.encrypt_with(clear_packet, key_out, algo, salt_out)
+
+
+# ==========================================================================
+# 4b -- spoof the message
+# ==========================================================================
+
 def spoof_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
     """
-    [TODO -- Objective 4b] Replace a relayed voice packet with content the
+    [PROVIDED -- Objective 4b] Replace a relayed voice packet with content the
     attacker invents, then return the bytes to forward in its place.
 
     `packet`        the original on-wire packet (encrypted with the call key).
@@ -154,10 +167,15 @@ def spoof_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
     if direction != "target->victim":
         return packet
 
-    try:
-        clear_packet = _decrypt_with_key(packet, attacker_key)
-        decoded = depacketize(clear_packet)
+    algo = crypto.get_algorithm()
+    salt = crypto.get_call_salt()
 
+    try:
+        clear_packet = crypto.decrypt_with(packet, attacker_key, algo, salt)
+        if clear_packet is None:                    # wrong size / empty key
+            return packet
+
+        decoded = depacketize(clear_packet)
         if decoded is None:
             return packet
 
@@ -168,7 +186,7 @@ def spoof_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
         )
         fake_packet = packetize(fake_pcm, sequence)
 
-        return _encrypt_with_key(fake_packet, attacker_key)
+        return crypto.encrypt_with(fake_packet, attacker_key, algo, salt)
 
     except (OSError, wave.Error, ValueError,
             TypeError, OverflowError):
@@ -176,12 +194,12 @@ def spoof_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
 
 
 # ==========================================================================
-# 4c / 4d -- terminate one side                                       [TODO]
+# 4c / 4d -- terminate one side                                   [PROVIDED]
 # ==========================================================================
 
 def terminate_receiver(victim_channel, target_channel) -> None:
     """
-    [TODO -- Objective 4c] Tear down the call for the RECEIVER (the real
+    [PROVIDED -- Objective 4c] Tear down the call for the RECEIVER (the real
     target) while deciding what the sender (victim) sees.
 
     You are the man in the middle and hold BOTH control channels:
@@ -214,7 +232,7 @@ def terminate_receiver(victim_channel, target_channel) -> None:
 
 def terminate_sender(victim_channel, target_channel) -> None:
     """
-    [TODO -- Objective 4d] Mirror of 4c: tear down the call for the SENDER (the
+    [PROVIDED -- Objective 4d] Mirror of 4c: tear down the call for the SENDER (the
     victim who dialed in), e.g. forge a "bye" toward `victim_channel` and close
     it, deciding what to do with `target_channel`.
 
@@ -231,12 +249,12 @@ def terminate_sender(victim_channel, target_channel) -> None:
         pass
 
 # ==========================================================================
-# 4e -- alter the message                                             [TODO]
+# 4e -- alter the message                                         [PROVIDED]
 # ==========================================================================
 
 def alter_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
     """
-    [TODO -- Objective 4e] MODIFY a relayed voice packet (rather than replacing
+    [PROVIDED -- Objective 4e] MODIFY a relayed voice packet (rather than replacing
     it wholesale as in 4b) and return the bytes to forward.
 
     `packet`, `direction`, `attacker_key` -- as in spoof_message().
@@ -255,10 +273,15 @@ def alter_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
     if not attacker_key:
         return packet
 
-    try:
-        clear_packet = _decrypt_with_key(packet, attacker_key)
-        decoded = depacketize(clear_packet)
+    algo = crypto.get_algorithm()
+    salt = crypto.get_call_salt()
 
+    try:
+        clear_packet = crypto.decrypt_with(packet, attacker_key, algo, salt)
+        if clear_packet is None:                    # wrong size / empty key
+            return packet
+
+        decoded = depacketize(clear_packet)
         if decoded is None:
             return packet
 
@@ -279,19 +302,45 @@ def alter_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
 
         altered_pcm = struct.pack(f"<{n}h", *mixed)
         altered_packet = packetize(altered_pcm, sequence)
-        return _encrypt_with_key(altered_packet, attacker_key)
+        return crypto.encrypt_with(altered_packet, attacker_key, algo, salt)
 
     except (OSError, wave.Error, ValueError,
             TypeError, OverflowError, struct.error):
         return packet
 
 # ==========================================================================
-# 4f -- brute force the key                                           [TODO]
+# 4f -- brute force the key
 # ==========================================================================
+
+# Plausibility heuristic: the 4-byte sequence header is ALWAYS left clear by the
+# CTR cipher, so it is NOT a key distinguisher -- we must judge the PCM payload.
+# Interpret the recovered payload as signed 16-bit little-endian samples and
+# measure the fraction of adjacent sample pairs whose absolute difference exceeds
+# half of full scale (32768 // 2 == 16384). Real speech moves smoothly, so that
+# fraction is small; a wrong key turns the payload into ~white noise, so roughly
+# half of all adjacent pairs jump more than half-scale. A key is accepted when
+# the mean fraction across the captured packets is below the threshold below.
+_HALF_FULL_SCALE = 16384
+_PLAUSIBILITY_THRESHOLD = 0.5
+
+
+def _noise_fraction(pcm: bytes) -> float:
+    """Fraction of adjacent int16-LE sample pairs that jump > half full-scale."""
+    n = len(pcm) // 2
+    if n < 2:
+        return 0.0
+    samples = array.array("h")
+    samples.frombytes(pcm[:n * 2])
+    if sys.byteorder == "big":          # PCM is little-endian on the wire
+        samples.byteswap()
+    big = sum(1 for i in range(1, n)
+              if abs(samples[i] - samples[i - 1]) > _HALF_FULL_SCALE)
+    return big / (n - 1)
+
 
 def brute_force_key(captured_packets: list) -> bytes | None:
     """
-    [TODO -- Objective 4f] Try to RECOVER the call key from captured ciphertext
+    [PROVIDED -- Objective 4f] Try to RECOVER the call key from captured ciphertext
     -- the attack that justifies using a strong key / real crypto.
 
     `captured_packets` -- a list of raw encrypted packets the relay recorded.
@@ -313,17 +362,60 @@ def brute_force_key(captured_packets: list) -> bytes | None:
     RETURNS
         bytes -- the recovered key, or None if the search failed.
     """
-    raise NotImplementedError(
-        "Objective 4f: implement brute_force_key() in core/objectives/attack.py")
+    if not captured_packets:
+        return None
+
+    algo = crypto.get_algorithm()
+    salt = crypto.get_call_salt()
+
+    for word in sim_network.DEFAULT_WORDLIST:
+        key = crypto.generate_key(word, algo)
+
+        fractions = []
+        usable = True
+        for packet in captured_packets:
+            clear = crypto.decrypt_with(packet, key, algo, salt)
+            if clear is None:
+                usable = False
+                break
+            decoded = depacketize(clear)
+            if decoded is None:
+                usable = False
+                break
+            _seq, pcm = decoded
+            fractions.append(_noise_fraction(pcm))
+
+        if not usable or not fractions:
+            continue
+
+        if sum(fractions) / len(fractions) < _PLAUSIBILITY_THRESHOLD:
+            return key
+
+    return None
 
 
 # ==========================================================================
-# 4g -- spoof the key on the handshake                                [TODO]
+# 4g -- spoof the key on the handshake
 # ==========================================================================
 
-def spoof_key_during_handshake(victim_channel, target_channel):
+@dataclass
+class SpoofResult:
+    """The two call keys (plus algo/salts) the attacker ends up holding.
+
+    key_a / salt_a are shared with the VICTIM (initiator) leg; key_b / salt_b
+    with the real TARGET (responder) leg. The transparent relay (4a) uses the
+    source side's (key, salt) to decrypt and the other side's to re-encrypt.
     """
-    [TODO -- Objective 4g] The strongest MITM: instead of relaying the key
+    key_a: bytes
+    key_b: bytes
+    algo: str
+    salt_a: bytes
+    salt_b: bytes
+
+
+def spoof_key_during_handshake(victim_channel, target_channel) -> "SpoofResult":
+    """
+    [PROVIDED -- Objective 4g] The strongest MITM: instead of relaying the key
     exchange untouched, the attacker runs its OWN key exchange with EACH side,
     ending up with two keys it controls -- one shared with the victim, one with
     the target. It can then read and rewrite everything in real time.
@@ -350,13 +442,24 @@ def spoof_key_during_handshake(victim_channel, target_channel):
       fail -- demonstrate both.
 
     RETURNS
-        (key_a: bytes, key_b: bytes)
+        SpoofResult(key_a, key_b, algo, salt_a, salt_b)
+
+    NOTE: the two legs run SYNCHRONOUSLY (leg A fully completes before leg B) so
+    the shared crypto-module globals (algorithm + per-call salt) set by one
+    exchange_key() call cannot race with the other.
     """
-    victim_msg = victim_channel.recv_json()
-    victim_real_key = bytes.fromhex(victim_msg["key"])
-    #print(f"Victim's real key: {victim_real_key.hex()}")
+    # Leg A: attacker plays the RESPONDER toward the victim (the real
+    # initiator), so exchange_key() recovers the victim's own key for us. The
+    # responder role adopts the algorithm + salt the victim announces.
+    key_a = crypto.exchange_key(victim_channel, is_initiator=False, local_key=b"")
+    algo = crypto.get_algorithm()
+    salt_a = crypto.get_call_salt()
 
-    key_b = generate_key()
-    target_channel.send_json({"key": key_b.hex()})
+    # Leg B: attacker plays the INITIATOR toward the real target, pushing a
+    # FRESH random key of our own (sized for the adopted algorithm). The
+    # initiator role mints and installs a new per-call salt for this leg.
+    key_b = crypto.generate_key(None, algo)
+    crypto.exchange_key(target_channel, is_initiator=True, local_key=key_b)
+    salt_b = crypto.get_call_salt()
 
-    return (victim_real_key, key_b)
+    return SpoofResult(key_a, key_b, algo, salt_a, salt_b)

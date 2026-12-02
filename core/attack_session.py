@@ -11,7 +11,9 @@ This file is the plumbing (4a). The attack logic is in
 core/objectives/attack.py and the cipher in core/objectives/crypto.py.
 """
 
+import base64
 import collections
+import json
 import queue
 import socket
 import threading
@@ -19,13 +21,18 @@ import uuid
 
 import sounddevice as sd
 
+from core.net import sim_network
 from core.net.audio_io import (BYTES_PER_PACKET, CHANNELS, DTYPE, FRAMES_PER_PACKET,
                                HEADER, SAMPLE_RATE, make_audio_socket)
 from core.net.transport import Channel
 from core.objectives import attack, connection, crypto
 
-OFF, LISTEN, ALTER, SPOOF = "off", "listen", "alter", "spoof"
+OFF, LISTEN, ALTER, SPOOF, RELAY = "off", "listen", "alter", "spoof", "relay"
 CAPTURE_LIMIT = 200   # packets kept for the brute-force attempt (4f)
+# The classroom network the attacker must crack before it can relay. The default
+# password is deliberately weak (in sim_network.DEFAULT_WORDLIST) so the demo
+# join succeeds; set_network_password() lets the instructor swap it.
+DEFAULT_NETWORK_PASSWORD = "1234"
 
 
 class RelaySession:
@@ -69,7 +76,8 @@ class RelaySession:
         self.running.set()
         # NOTE: victim and target now run handshake (1d) + key exchange (3b) over
         # the control channels; we relay those bytes verbatim below. To instead
-        # hijack the key exchange, implement Objective 4g and call run_key_spoof().
+        # hijack the key exchange, arm the spoof (arm_key_spoof(True)) -- see the
+        # block right before the control relays start.
         # audio relays (with tap) in both directions, to the real audio ports
         threading.Thread(target=self._relay_audio, daemon=True, args=(
             self.sock_v, (self.target["ip"], target_audio_port), self.sock_t,
@@ -77,6 +85,23 @@ class RelaySession:
         threading.Thread(target=self._relay_audio, daemon=True, args=(
             self.sock_t, (self.victim_ip, self.victim_audio_port), self.sock_v,
             "target->victim")).start()
+
+        # 4g key-spoof arming (best-effort). When armed we stand in the middle of
+        # the key-exchange phase (Objective 3b) instead of relaying it verbatim:
+        # we run our OWN exchange with each side and keep one key per leg, so the
+        # transparent relay (RELAY mode) can bridge the two independent call keys.
+        # The handshake (1d) completes BEFORE this, so the live end-to-end path is
+        # only validated once the owner implements the RSA primitives; until then
+        # spoof_key_during_handshake raises NotImplementedError, which we surface
+        # as a friendly log and then fall back to the verbatim control relay below
+        # (so the app and the OFF/LISTEN/ALTER/SPOOF paths keep working).
+        if self.tool.arm_spoof:
+            try:
+                self.tool.run_key_spoof_on(self.victim_ch, self.target_ch)
+                self.tool.log("key spoof armed — holding one key per side")
+            except NotImplementedError as e:
+                self.tool._report_once(str(e))
+
         threading.Thread(target=self._relay_control,
                          args=(self.victim_ch, self.target_ch), daemon=True).start()
         threading.Thread(target=self._relay_control,
@@ -113,6 +138,12 @@ class RelaySession:
                 data = src.recv_bytes()
             except (OSError, ValueError, ConnectionError):
                 break
+            # sniff algo+salt off the (clear) key-exchange frame as it passes
+            # (best-effort: a parse failure must never break the verbatim relay)
+            try:
+                self.tool._observe_control(data)
+            except Exception:
+                pass
             try:
                 dst.send_bytes(data)
             except OSError:
@@ -148,7 +179,23 @@ class AttackSession:
         self.session = None
         self._reported = set()
         self._captured = collections.deque(maxlen=CAPTURE_LIMIT)
-        self._keys = {"victim->target": None, "target->victim": None}  # from 4g
+        # Per-direction key/salt material held after a 4g key-spoof. For
+        # "victim->target": decrypt IN with key_a/salt_a, re-encrypt OUT with
+        # key_b/salt_b; for "target->victim" the two swap. See _relay_keys().
+        self._keys = {"victim->target": None, "target->victim": None}
+        self._salts = {"victim->target": None, "target->victim": None}
+        self._spoof_algo = "AES"
+        self.spoof = None                       # the SpoofResult, once run
+
+        # algo+salt the attacker OBSERVED on the wire (key-exchange is in clear
+        # except the RSA-wrapped key); used by passive _listen and brute force.
+        self.observed_algo = "AES"
+        self.observed_salt = b""
+
+        # Network-join gate: no relay until the attacker cracks the password.
+        self.sim_network = sim_network.SimNetwork(DEFAULT_NETWORK_PASSWORD)
+        self.joined = False
+        self.arm_spoof = False                  # arm the 4g key-spoof before relay
 
         self.playback = queue.Queue(maxsize=20)
         self.speaker = None
@@ -200,22 +247,60 @@ class AttackSession:
             return packet
         try:
             if self.mode == LISTEN:
-                self._listen(packet)
+                self._listen(packet, direction)
                 return packet                                   # read-only
             if self.mode == ALTER:
                 return attack.alter_message(packet, direction, self.attacker_key)   # 4e
             if self.mode == SPOOF:
                 return attack.spoof_message(packet, direction, self.attacker_key)   # 4b
+            if self.mode == RELAY:
+                return self._relay_tap(packet, direction)                           # 4a
         except NotImplementedError as e:
             self._report_once(str(e))
         return packet
 
-    def _listen(self, packet):
-        """Decrypt a copy with the attacker key and play it (passive eavesdrop).
-        Uses the student's crypto.decrypt (Objective 3d) with the attacker key
-        installed -- so it only works if the key is right."""
-        crypto.set_session_key(self.attacker_key)
-        plain = crypto.decrypt(packet)      # may raise NotImplementedError -> caught in tap
+    def _relay_keys(self, direction):
+        """Map a packet direction to (key_in, key_out, salt_in, salt_out) from a
+        4g key-spoof. The packet is decrypted with the SOURCE side's material and
+        re-encrypted with the OTHER side's."""
+        other = "target->victim" if direction == "victim->target" else "victim->target"
+        return (self._keys[direction], self._keys[other],
+                self._salts[direction], self._salts[other])
+
+    def _relay_tap(self, packet, direction):
+        """[4a] Transparent active relay: decrypt with the source leg's key/salt
+        and re-encrypt for the destination leg. With no spoof keys yet, forward
+        the packet unchanged."""
+        if self.spoof is None:
+            return packet
+        key_in, key_out, salt_in, salt_out = self._relay_keys(direction)
+        return attack.relay_message(packet, key_in, key_out, self._spoof_algo,
+                                    salt_in, salt_out, direction)
+
+    def _listen(self, packet, direction):
+        """Decrypt a copy of a relayed packet and play it (passive eavesdrop).
+
+        The key/salt/algo depend on how the attacker got the key:
+          - after a 4g key-spoof (self.spoof set) we hold one key per leg, so we
+            decrypt the packet with the key/salt for the side it CAME from
+            (self._keys[direction]/self._salts[direction] -- the same IN key the
+            transparent relay uses to decrypt that direction). This makes the
+            strong-key passive eavesdrop play the real voice.
+          - otherwise (brute-force / manual key path) we use the attacker key
+            with the algorithm + salt OBSERVED on the wire -- so it only yields
+            real voice if the key AND salt are right.
+        """
+        if self.spoof is not None:
+            key = self._keys[direction]
+            salt = self._salts[direction]
+            algo = self._spoof_algo
+        else:
+            key = self.attacker_key
+            salt = self.observed_salt
+            algo = self.observed_algo
+        if not key:                                 # nothing to decrypt with yet
+            return
+        plain = crypto.decrypt_with(packet, key, algo, salt)
         if plain and len(plain) == HEADER.size + BYTES_PER_PACKET:
             self.decoded_ok += 1
             self._enqueue(plain[HEADER.size:])
@@ -265,12 +350,78 @@ class AttackSession:
         if s is None:
             self.log("no active relay — key spoof runs during a call"); return
         try:
-            key_a, key_b = attack.spoof_key_during_handshake(s.victim_ch, s.target_ch)  # 4g
+            self.run_key_spoof_on(s.victim_ch, s.target_ch)                   # 4g
+            self.log("key spoof ran — now holding one key per side")
         except NotImplementedError as e:
-            self._report_once(str(e)); return
-        self._keys["target->victim"] = key_a
-        self._keys["victim->target"] = key_b
-        # self.log("key spoof ran — now holding one key per side")
+            self._report_once(str(e))
+
+    def run_key_spoof_on(self, victim_ch, target_ch):
+        """Run the 4g handshake spoof against both control channels and store the
+        SpoofResult (keys/salts per leg + the adopted algorithm). Returns it."""
+        result = attack.spoof_key_during_handshake(victim_ch, target_ch)     # 4g
+        self.spoof = result
+        self._keys = {"victim->target": result.key_a,
+                      "target->victim": result.key_b}
+        self._salts = {"victim->target": result.salt_a,
+                       "target->victim": result.salt_b}
+        self._spoof_algo = result.algo
+        return result
+
+    # ---------------------------------------------------- network-join gate
+    def set_network_password(self, pw):
+        """Point the join gate at a (new) network password; leaves us un-joined."""
+        self.sim_network = sim_network.SimNetwork(pw)
+        self.joined = False
+
+    def crack_network(self):
+        """Brute-force the simulated network password with no prior IP knowledge
+        (classroom simulation). On success mark us joined. Returns the password
+        or None."""
+        self.log("cracking network password (no prior IP knowledge)…")
+        pw = sim_network.brute_force_network_password(
+            self.sim_network,
+            on_try=lambda candidate, n: self.log(f"  try #{n}: {candidate!r}"))
+        if pw is not None:
+            self.joined = True
+            self.log(f"network password cracked: {pw!r} — joined the network")
+        else:
+            self.log("network password not in wordlist — could not join")
+        return pw
+
+    def _check_join_gate(self, ch):
+        """Gate the relay on having joined the network. If not joined, drop the
+        victim and return True (blocked); otherwise return False (allowed)."""
+        if not self.joined:
+            self._drop(ch, "attacker has not joined the network yet — "
+                           "crack the password first")
+            return True
+        return False
+
+    def arm_key_spoof(self, on):
+        """Arm (or disarm) the 4g key-spoof so RelaySession.start() hijacks the
+        key-exchange phase instead of relaying it verbatim."""
+        self.arm_spoof = bool(on)
+
+    def _observe_control(self, data):
+        """Sniff a relayed control frame: if it is the key-exchange JSON (carries
+        a clear algo + base64 salt), remember them and mirror them into the crypto
+        globals so brute force / passive listen can reuse them. Most frames are
+        not JSON -- those are ignored."""
+        try:
+            msg = json.loads(data.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError, AttributeError):
+            return
+        if not (isinstance(msg, dict) and "algo" in msg and "salt" in msg):
+            return
+        try:
+            algo = msg["algo"]
+            salt = base64.b64decode(msg["salt"])
+            crypto.set_algorithm(algo)          # validates "AES"/"DES"
+        except (ValueError, TypeError):
+            return
+        self.observed_algo = algo
+        self.observed_salt = salt
+        crypto.set_call_salt(salt)
 
     # ---------------------------------------------------------- relay server
     def _accept_loop(self):
@@ -291,6 +442,11 @@ class AttackSession:
             conn.settimeout(None)
         except (OSError, ValueError):
             conn.close(); return
+
+        # No relay until the attacker has joined the network (cracked its
+        # password with no prior IP knowledge).
+        if self._check_join_gate(ch):
+            return
 
         target = self.target
         with self.lock:

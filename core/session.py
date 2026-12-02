@@ -59,6 +59,7 @@ class CallSession:
         self.ready = False
         self.muted = False
         self.passphrase = ""             # from the Encryption tab (may be empty)
+        self.algorithm = "AES"           # voice cipher chosen on the Encryption tab
 
         self._incoming = None            # (channel, info) awaiting the user
 
@@ -88,6 +89,10 @@ class CallSession:
 
     def set_passphrase(self, text):
         self.passphrase = text
+
+    def set_algorithm(self, name):
+        crypto.set_algorithm(name)       # validates; raises ValueError if unknown
+        self.algorithm = name
 
     def set_ready(self, on):
         self.ready = on
@@ -258,6 +263,9 @@ class CallSession:
 
             # --- Objective 3: key generation + exchange ---
             self.emit("status", f"Exchanging keys with {name}…")
+            if is_initiator:
+                # the initiator's choice is propagated to the responder by exchange_key
+                crypto.set_algorithm(self.algorithm)
             local_key = crypto.generate_key(self.passphrase or None)
             session_key = crypto.exchange_key(ch, is_initiator, local_key)
             crypto.set_session_key(session_key)
