@@ -294,9 +294,9 @@ Plaintext  = 00112233445566778899aabbccddeeff
 Ciphertext = 69c4e0d86a7b0430d8cdb78070b4c55a
 ```
 
-This exact vector is the already-written (skipped) test `test_aes_fips197_kat`
-in `tests/test_crypto.py`. It is confirmed correct against an independent
-reference implementation.
+This exact vector is published in NIST FIPS-197, Appendix C.1 ("AES-128
+(Nk=4, Nr=10)"), and is the already-written (skipped) test
+`test_aes_fips197_kat` in `tests/test_crypto.py`.
 
 ---
 
@@ -506,10 +506,11 @@ Plaintext  = 0123456789ABCDEF
 Ciphertext = 85E813540F0AB405
 ```
 
-This is the already-written (skipped) test `test_des_kat`. It is confirmed
-correct against an independent reference implementation. (This is the classic
-worked example from the DES literature — the parity bits in the key are not all
-valid, which is fine; DES ignores them.)
+This is the already-written (skipped) test `test_des_kat`. It is the classic
+Grabbe DES worked example (J. Orlin Grabbe, "The DES Algorithm Illustrated"),
+widely reproduced in the DES literature. Every byte of this key carries correct
+odd parity, so it is a valid DES key; DES would ignore the parity bits either
+way.
 
 ---
 
@@ -619,50 +620,56 @@ function modpow(base, exp, mod):
 ### 3.4 The exact bytes ↔ integer convention (match this precisely)
 
 The wrappers hand `rsa_encrypt` the **raw session-key bytes** (16 bytes for AES,
-8 for DES). Treat the data as a single big-endian integer, operate, and return a
-fixed-width big-endian byte string:
+8 for DES). `rsa_decrypt` must return *those exact bytes* — same length, leading
+zeros intact — because `exchange_key()` in `core/objectives/crypto.py` installs
+the return value **directly** as the session key with no further processing, and
+`rsa_decrypt(ct, private)` has no length argument to strip to. So the length has
+to survive the round trip on its own.
 
-**Encrypt:**
+The naive `int.from_bytes` / `to_bytes` pair cannot do that: `int.from_bytes`
+discards leading zero bytes (the integer `0x00ABCD` *is* `0xABCD`), so any key
+that happens to start with a `0x00` byte — about 1 in 256 random AES keys — would
+decrypt a byte short and silently corrupt the key. We fix this with a
+**self-contained sentinel byte** that needs no change to `exchange_key` and no
+out-of-band length:
+
+**Encrypt** — prepend one `0x01` sentinel byte so the message integer always has
+a known, nonzero leading byte:
 ```
-function rsa_encrypt(data, public):        # public = (e, n)
+function rsa_encrypt(data, public):              # public = (e, n)
     e, n = public
-    m = int.from_bytes(data, "big")        # bytes -> integer
+    m = int.from_bytes(b"\x01" + data, "big")    # sentinel + data -> integer
     # (caller guarantees m < n; see note below)
     c = modpow(m, e, n)
-    size = (n.bit_length() + 7) // 8       # modulus width in bytes
-    return c.to_bytes(size, "big")         # fixed width, big-endian
+    size = (n.bit_length() + 7) // 8             # modulus width in bytes
+    return c.to_bytes(size, "big")               # fixed width, big-endian
 ```
 
-**Decrypt:**
+**Decrypt** — convert back to the *minimal* byte width, then drop the sentinel:
 ```
-function rsa_decrypt(data, private):       # private = (d, n)
+function rsa_decrypt(ct, private):     # private = (d, n)
     d, n = private
-    c = int.from_bytes(data, "big")
+    c = int.from_bytes(ct, "big")
     m = modpow(c, d, n)
-    size = (n.bit_length() + 7) // 8
-    return m.to_bytes(size, "big")         # then strip to the original length
+    mb = m.to_bytes((m.bit_length() + 7) // 8, "big")   # minimal width
+    return mb[1:]                                       # strip the 0x01 sentinel
 ```
 
-**The leading-zero problem.** `int.from_bytes` throws away leading zero bytes
-(the integer `0x00ABCD` *is* `0xABCD`), so a decrypted key may come back shorter
-than it went in, or padded with leading zeros to the modulus width. The caller
-knows the expected length (16 or 8). Two clean options — pick one and document
-it so both sides agree:
+**Why the sentinel works.** Because the plaintext integer starts with `0x01`,
+its minimal big-endian width is *always exactly* `1 + len(data)` bytes — the top
+byte can never be zero, so nothing is lost. `mb[0]` is the `0x01` sentinel and
+`mb[1:]` is the original `data`, byte-for-byte, **including any leading zero
+bytes** in the real key. No length parameter, no agreement needed beyond "both
+sides use this convention", and `exchange_key` uses the result unchanged.
 
-- **Strip to the expected length:** return the last `klen` bytes of the
-  `size`-wide output, i.e. `m.to_bytes(size, "big")[-klen:]`. The round-trip
-  test uses a message whose top byte is non-zero, so a simple
-  `m.to_bytes((m.bit_length()+7)//8, "big")` round-trips too — but the
-  fixed-width-then-strip form is the robust one.
-- **Length-prefix** the plaintext before encrypting. Overkill here; the keys are
-  a known fixed size.
-
-**Why one block is enough.** The session key is at most 16 bytes = 128 bits. A
-512-bit (or 1024-bit) modulus `n` is far larger than any 128-bit integer, so
-`m < n` always holds and a single RSA operation covers the whole key — no
-chunking, no CBC-of-RSA, nothing. The plumbing in `exchange_key()` already
-checks `len(local_key) < modulus_bytes` and raises if a key would not fit, so
-you can assume `m < n` inside `rsa_encrypt`.
+**Why one block is enough.** The session key is at most 16 bytes = 128 bits; the
+sentinel makes the encrypted integer `1 + len(key)` bytes, i.e. at most 17 bytes
+= 136 bits. A 512-bit (or 1024-bit) modulus `n` is far larger than any such
+integer, so `m < n` always holds and a single RSA operation covers the whole key
+— no chunking, no CBC-of-RSA, nothing. The plumbing in `exchange_key()` already
+checks `len(local_key) < modulus_bytes` and raises if a key would not fit; the
+one extra sentinel byte stays far below that bound, so the guard is unaffected.
+You can assume `m < n` inside `rsa_encrypt`.
 
 > RSA with no padding (this "textbook RSA") is **not secure** for general
 > messages and you would never ship it — but for a one-shot encryption of a
@@ -728,10 +735,16 @@ validate the length, since the KAT and your own tests call it directly.
 In `exchange_key`, the responder calls `rsa_generate_keypair()` and sends the
 public `(e, n)` over the control channel. The initiator calls `rsa_encrypt` on
 the raw session-key bytes and sends the ciphertext (base64-wrapped in JSON); the
-responder calls `rsa_decrypt` to recover the key. The modulus-size guard
-(`len(local_key) < modulus_bytes`) is already in `exchange_key`, so a single
-block always suffices. Match the big-endian convention in §3.4 exactly or the
-two sides will disagree on the key and every voice packet will decode to noise.
+responder calls `rsa_decrypt` to recover the key, which `exchange_key` installs
+**directly** as the session key (no stripping, no length argument) — so
+`rsa_decrypt` must return the key at its exact original length. Use the sentinel
+convention in §3.4: `rsa_encrypt` prepends a `0x01` byte and `rsa_decrypt`
+removes it, which preserves the length and any leading zero bytes. The
+modulus-size guard (`len(local_key) < modulus_bytes`) is already in
+`exchange_key`, and the one extra sentinel byte stays well under it, so a single
+block always suffices. Match this big-endian + sentinel convention exactly or
+the two sides will disagree on the key and every voice packet will decode to
+noise.
 
 ---
 
