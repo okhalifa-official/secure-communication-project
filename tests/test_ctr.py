@@ -66,22 +66,36 @@ def test_different_seq_gives_different_keystream(toy_cipher):
     assert a[4:] != b[4:]
 
 
-def test_nonce_layout_and_counter(toy_cipher, monkeypatch):
+def _spy_inputs(monkeypatch, algo, key, seq, salt):
     seen = []
 
-    def spy(algo, key):
+    def spy(a, k):
         def block(b):
             seen.append(b)
             return bytes(len(b))        # zero keystream -> ct == pt
         return block
     monkeypatch.setattr(crypto, "_block_encryptor", spy)
+    crypto.encrypt_with(PACKET_HEADER.pack(seq) + bytes(640), key, algo, salt)
+    return seen
+
+
+def test_nonce_layout_and_counter(monkeypatch):
     salt = b"\x01\x02"
-    crypto.encrypt_with(PACKET_HEADER.pack(5) + bytes(640), b"k" * 8, "DES", salt)
-    nonce = int.from_bytes(salt, "big") * 2**32 + 5
+    seen = _spy_inputs(monkeypatch, "DES", b"k" * 8, 5, salt)
+    base = (int.from_bytes(salt, "big") * 2**32 + 5) * crypto.BLOCKS_PER_PACKET
     assert len(seen) == 80              # 640 / 8
-    assert seen[0] == nonce.to_bytes(8, "big")
-    assert seen[1] == (nonce + 1).to_bytes(8, "big")
-    assert seen[-1] == (nonce + 79).to_bytes(8, "big")
+    for j in (0, 1, 79):
+        assert seen[j] == ((base + j) % 2**64).to_bytes(8, "big")
+
+
+@pytest.mark.parametrize("algo,keylen", [("AES", 16), ("DES", 8)])
+def test_no_cross_packet_counter_reuse(monkeypatch, algo, keylen):
+    key, salt = b"k" * keylen, b"salt0000"
+    a = _spy_inputs(monkeypatch, algo, key, 100, salt)
+    b = _spy_inputs(monkeypatch, algo, key, 101, salt)
+    assert len(a) == len(b) == 640 // crypto.ALGO_BLOCK[algo]
+    assert len(set(a)) == len(a)
+    assert set(a).isdisjoint(set(b))
 
 
 def test_wrong_key_does_not_decrypt(toy_cipher):

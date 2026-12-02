@@ -322,6 +322,10 @@ def exchange_key(channel, is_initiator: bool, local_key: bytes) -> bytes:
 
 _HEADER_BYTES = 4        # 4-byte big-endian sequence number, left in the clear
 _PAYLOAD_BYTES = 640     # raw PCM per packet (20 ms @ 16 kHz, 16-bit mono)
+# Low bits of the CTR counter input are reserved for the block index. A packet
+# needs at most 80 blocks (DES) / 40 (AES), both < 128, so (seq, j) pairs can
+# never collide across packets.
+BLOCKS_PER_PACKET = 128
 
 
 def _ctr_xor(packet: bytes, key: bytes, algo: str, salt: bytes) -> bytes:
@@ -329,17 +333,25 @@ def _ctr_xor(packet: bytes, key: bytes, algo: str, salt: bytes) -> bytes:
     block_size = ALGO_BLOCK[algo]
     header, payload = packet[:_HEADER_BYTES], packet[_HEADER_BYTES:]
     seq = int.from_bytes(header, "big")
-    # CTR nonce (pinned layout -- the MITM tooling reuses it verbatim):
-    #   nonce = int(salt) * 2**32 + seq          (integer, big-endian salt)
-    #   keystream block j = E_key((nonce + j) mod 2**(8*block_size)) as
-    #   block_size big-endian bytes. Keystream is truncated to the payload
-    #   length and XORed in; CTR is symmetric so decrypt is the same op.
-    nonce = int.from_bytes(salt, "big") * (2 ** 32) + (seq & 0xFFFFFFFF)
+    # CTR counter-input layout (pinned -- the MITM tooling reuses it verbatim):
+    #   base       = int(salt, big-endian) * 2**32 + seq      (salt high, seq mid)
+    #   counter(j) = (base * BLOCKS_PER_PACKET + j) mod 2**(8*block_size)
+    #                                                         (block index low)
+    #   keystream block j = E_key(counter(j) as block_size big-endian bytes).
+    # Keystream is truncated to the payload length and XORed in; CTR is
+    # symmetric so decrypt is the same op. Reserving the low bits for j means
+    # packet s block j can never equal packet s+1 block j' (no keystream reuse).
+    # NOTE (DES): salt is shifted left 39 bits (32 seq + 7 counter), so mod
+    # 2**64 keeps only the low 25 bits of the salt (the low ~3 bytes of an
+    # 8-byte salt); higher salt bits are dropped. Acceptable -- the keystream
+    # still varies per call. AES (128-bit) keeps the low ~11 salt bytes.
+    base = int.from_bytes(salt, "big") * (2 ** 32) + (seq & 0xFFFFFFFF)
     modulus = 2 ** (8 * block_size)
     encrypt_block = _block_encryptor(algo, key)
     n_blocks = -(-len(payload) // block_size)
     keystream = b"".join(
-        encrypt_block(((nonce + j) % modulus).to_bytes(block_size, "big"))
+        encrypt_block(((base * BLOCKS_PER_PACKET + j) % modulus)
+                      .to_bytes(block_size, "big"))
         for j in range(n_blocks))
     xored = bytes(p ^ k for p, k in zip(payload, keystream))
     return header + xored
