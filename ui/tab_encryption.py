@@ -9,6 +9,7 @@ import hashlib
 import customtkinter as ctk
 
 from core.objectives import crypto
+from core.session import IDLE
 from ui import components as c
 from ui import theme as t
 
@@ -42,19 +43,37 @@ class EncryptionTab(ctk.CTkFrame):
                                     anchor="w", justify="left", wraplength=520)
         self.preview.grid(row=4, column=0, sticky="w", padx=14, pady=(0, 12))
 
+        # ---- algorithm ----
+        algo = c.Card(self)
+        algo.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        algo.columnconfigure(0, weight=1)
+        c.caption(algo, "ALGORITHM", 11, t.FAINT).grid(row=0, column=0, sticky="w",
+                                                      padx=14, pady=(12, 6))
+        self.algo_seg = ctk.CTkSegmentedButton(
+            algo, values=["AES", "DES"], command=self.s.set_algorithm,
+            fg_color=t.FIELD, selected_color=t.RED, selected_hover_color=t.RED_HI,
+            unselected_color=t.FIELD, unselected_hover_color=t.FIELD_HI,
+            text_color=t.TEXT)
+        self.algo_seg.set(self.s.algorithm)
+        self.algo_seg.grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 6))
+        ctk.CTkLabel(algo, text="The caller's choice is sent to the other device during "
+                               "key exchange. Locked while a call is active.",
+                     font=t.font(11), text_color=t.FAINT, wraplength=520, justify="left",
+                     anchor="w").grid(row=2, column=0, sticky="w", padx=14, pady=(0, 12))
+
         # ---- key status ----
         status = c.Card(self)
-        status.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        status.grid(row=2, column=0, sticky="ew", pady=(0, 10))
         status.columnconfigure(0, weight=1)
         c.caption(status, "SESSION KEY", 11, t.FAINT).grid(row=0, column=0, sticky="w",
                                                           padx=14, pady=(12, 2))
-        self.key_status = ctk.CTkLabel(status, text="No session key installed.",
+        self.key_status = ctk.CTkLabel(status, text="No session key installed yet.",
                                        font=t.font(13, "bold"), text_color=t.MUTED, anchor="w")
         self.key_status.grid(row=1, column=0, sticky="w", padx=14, pady=(0, 12))
 
         # ---- objective steps ----
         steps = c.Card(self)
-        steps.grid(row=2, column=0, sticky="ew")
+        steps.grid(row=3, column=0, sticky="ew")
         c.caption(steps, "OBJECTIVE 3 · ENCRYPT & DECRYPT", 11, t.FAINT).pack(
             anchor="w", padx=14, pady=(12, 6))
         for code, title in (
@@ -83,9 +102,16 @@ class EncryptionTab(ctk.CTkFrame):
             text=f"key: {len(k)} bytes   fingerprint: {fp}", text_color=t.GREEN)
 
     def refresh(self):
+        # Idle: show/edit the user's choice. In a call: lock it and show the cipher
+        # actually in use (a responder adopts the caller's algorithm in exchange_key).
+        idle = self.s.state == IDLE
+        shown = self.s.algorithm if idle else crypto.get_algorithm()
+        if self.algo_seg.get() != shown:
+            self.algo_seg.set(shown)
+        self.algo_seg.configure(state="normal" if idle else "disabled")
         if crypto.has_session_key():
             fp = hashlib.sha256(crypto.get_session_key()).hexdigest()[:16]
             self.key_status.configure(text=f"\U0001F512  Key installed · fingerprint {fp}",
                                       text_color=t.GREEN)
         else:
-            self.key_status.configure(text="No session key installed.", text_color=t.MUTED)
+            self.key_status.configure(text="No session key installed yet.", text_color=t.MUTED)
