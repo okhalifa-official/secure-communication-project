@@ -88,11 +88,11 @@ class ConnectTab(ctk.CTkFrame):
         dev.grid(row=2, column=0, sticky="nsew")
         dev.columnconfigure(0, weight=1)
         dev.rowconfigure(1, weight=1)
-        c.caption(dev, "DEVICES ON THE NETWORK", 11, t.FAINT).grid(
+        c.heading(dev, "Devices on the network").grid(
             row=0, column=0, sticky="w", padx=14, pady=(12, 6))
         self.devices = c.DeviceList(
             dev, on_select=lambda _: None, on_activate=lambda _: self._connect(),
-            accent=t.ACCENT,
+            accent=t.ACCENT, height=360,
             empty_text="No devices yet.\nOpen SecureComm on another device\nand turn on “Ready to pair”.")
         self.devices.grid(row=1, column=0, sticky="nsew", padx=10, pady=(0, 8))
 

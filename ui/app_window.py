@@ -71,8 +71,8 @@ class AppWindow(ctk.CTk):
         self._build_header()
         self._build_body()
 
-        how = "brute-forced the password (MITM)" if via_bruteforce else "entered the password"
-        trace.emit(trace.SYSTEM, f"joined the network · {how}")
+        how = "brute-forced the network password" if via_bruteforce else "network password accepted"
+        trace.emit(trace.SYSTEM, f"connected · {how}")
         trace.emit(trace.SYSTEM, f"SecureComm ready · this device: "
                                  f"{self.session.name} @ {self.session.local_ip()}")
 
