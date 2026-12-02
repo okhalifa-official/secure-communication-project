@@ -219,9 +219,11 @@ def _block_encryptor(algo: str, key: bytes):
 # 3a -- generate a key
 # ==========================================================================
 
-def generate_key(passphrase: str | None = None) -> bytes:
+def generate_key(passphrase: str | None = None,
+                 algorithm: str | None = None) -> bytes:
     """
-    Produce a 32-byte encryption key.
+    Produce an encryption key sized for the active (or given) algorithm:
+    16 bytes for AES-128, 8 bytes for DES.
 
     TWO uses, pick per your design:
       - passphrase is None  -> generate a FRESH RANDOM key (e.g. a number of
@@ -233,7 +235,7 @@ def generate_key(passphrase: str | None = None) -> bytes:
         KDF like PBKDF2) and return the digest bytes. Same phrase in -> same
         key out, every time.
 
-    Both paths return 32 bytes for the additive cipher.
+    Both paths return ALGO_KEYLEN[algorithm or get_algorithm()] bytes.
 
     API AVAILABLE TO YOU
         secrets.token_bytes(n) -> bytes     strong random bytes (random key)
@@ -248,9 +250,16 @@ def generate_key(passphrase: str | None = None) -> bytes:
     (This function does NOT install the key itself -- return it and let the
     caller decide. That keeps "make a key" and "use this key" separate.)
     """
+    length = ALGO_KEYLEN[algorithm or get_algorithm()]
     if passphrase is None:
-        return secrets.token_bytes(32)
-    return hashlib.sha256(passphrase.encode("utf-8")).digest()
+        return secrets.token_bytes(length)          # strong random key
+    # weak, repeatable key: truncated SHA-256 of the passphrase
+    return hashlib.sha256(passphrase.encode("utf-8")).digest()[:length]
+
+
+def new_call_salt() -> bytes:
+    """Mint a fresh 8-byte per-call salt (used to derive CTR nonces)."""
+    return secrets.token_bytes(8)
 
 
 # ==========================================================================
