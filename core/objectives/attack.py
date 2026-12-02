@@ -3,12 +3,12 @@ Objective 4 -- Man in the middle: passive and active attacks.
 
     4a  put a third device on the channel ........ [PROVIDED] (the relay, in
                                                     core/attack_session.py)
-    4b  spoof the message ........................ [TODO] spoof_message()
-    4c  terminate the connection with the receiver [TODO] terminate_receiver()
-    4d  terminate the connection with the sender . [TODO] terminate_sender()
-    4e  alter the message ........................ [TODO] alter_message()
-    4f  brute force the key ...................... [TODO] brute_force_key()
-    4g  spoof the key on the handshake ........... [TODO] spoof_key_during_handshake()
+    4b  spoof the message ........................ [PROVIDED] spoof_message()
+    4c  terminate the connection with the receiver [PROVIDED] terminate_receiver()
+    4d  terminate the connection with the sender . [PROVIDED] terminate_sender()
+    4e  alter the message ........................ [PROVIDED] alter_message()
+    4f  brute force the key ...................... [PROVIDED] brute_force_key()
+    4g  spoof the key on the handshake ........... [PROVIDED] spoof_key_during_handshake()
 
 HOW THE ATTACK IS STAGED (provided):
     The attacker advertises itself on the LAN under a chosen name (e.g. "Bob").
@@ -137,7 +137,7 @@ def relay_message(packet: bytes, key_in: bytes, key_out: bytes, algo: str,
 
 def spoof_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
     """
-    [TODO -- Objective 4b] Replace a relayed voice packet with content the
+    [PROVIDED -- Objective 4b] Replace a relayed voice packet with content the
     attacker invents, then return the bytes to forward in its place.
 
     `packet`        the original on-wire packet (encrypted with the call key).
@@ -194,12 +194,12 @@ def spoof_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
 
 
 # ==========================================================================
-# 4c / 4d -- terminate one side                                       [TODO]
+# 4c / 4d -- terminate one side                                   [PROVIDED]
 # ==========================================================================
 
 def terminate_receiver(victim_channel, target_channel) -> None:
     """
-    [TODO -- Objective 4c] Tear down the call for the RECEIVER (the real
+    [PROVIDED -- Objective 4c] Tear down the call for the RECEIVER (the real
     target) while deciding what the sender (victim) sees.
 
     You are the man in the middle and hold BOTH control channels:
@@ -232,7 +232,7 @@ def terminate_receiver(victim_channel, target_channel) -> None:
 
 def terminate_sender(victim_channel, target_channel) -> None:
     """
-    [TODO -- Objective 4d] Mirror of 4c: tear down the call for the SENDER (the
+    [PROVIDED -- Objective 4d] Mirror of 4c: tear down the call for the SENDER (the
     victim who dialed in), e.g. forge a "bye" toward `victim_channel` and close
     it, deciding what to do with `target_channel`.
 
@@ -249,12 +249,12 @@ def terminate_sender(victim_channel, target_channel) -> None:
         pass
 
 # ==========================================================================
-# 4e -- alter the message                                             [TODO]
+# 4e -- alter the message                                         [PROVIDED]
 # ==========================================================================
 
 def alter_message(packet: bytes, direction: str, attacker_key: bytes) -> bytes:
     """
-    [TODO -- Objective 4e] MODIFY a relayed voice packet (rather than replacing
+    [PROVIDED -- Objective 4e] MODIFY a relayed voice packet (rather than replacing
     it wholesale as in 4b) and return the bytes to forward.
 
     `packet`, `direction`, `attacker_key` -- as in spoof_message().
@@ -340,7 +340,7 @@ def _noise_fraction(pcm: bytes) -> float:
 
 def brute_force_key(captured_packets: list) -> bytes | None:
     """
-    [TODO -- Objective 4f] Try to RECOVER the call key from captured ciphertext
+    [PROVIDED -- Objective 4f] Try to RECOVER the call key from captured ciphertext
     -- the attack that justifies using a strong key / real crypto.
 
     `captured_packets` -- a list of raw encrypted packets the relay recorded.
@@ -415,7 +415,7 @@ class SpoofResult:
 
 def spoof_key_during_handshake(victim_channel, target_channel) -> "SpoofResult":
     """
-    [TODO -- Objective 4g] The strongest MITM: instead of relaying the key
+    [PROVIDED -- Objective 4g] The strongest MITM: instead of relaying the key
     exchange untouched, the attacker runs its OWN key exchange with EACH side,
     ending up with two keys it controls -- one shared with the victim, one with
     the target. It can then read and rewrite everything in real time.

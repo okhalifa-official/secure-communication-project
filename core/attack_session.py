@@ -139,7 +139,11 @@ class RelaySession:
             except (OSError, ValueError, ConnectionError):
                 break
             # sniff algo+salt off the (clear) key-exchange frame as it passes
-            self.tool._observe_control(data)
+            # (best-effort: a parse failure must never break the verbatim relay)
+            try:
+                self.tool._observe_control(data)
+            except Exception:
+                pass
             try:
                 dst.send_bytes(data)
             except OSError:
