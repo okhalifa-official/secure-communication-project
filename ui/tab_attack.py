@@ -23,7 +23,7 @@ _MODE_LABELS = {
 _MODE_BACK = {v: k for k, v in _MODE_LABELS.items()}
 
 
-class AttackTab(ctk.CTkFrame):
+class AttackTab(ctk.CTkScrollableFrame):
     def __init__(self, master, attack):
         super().__init__(master, fg_color="transparent")
         self.a = attack
@@ -31,7 +31,6 @@ class AttackTab(ctk.CTkFrame):
 
     def _build(self):
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(4, weight=1)
         self._menu_values = []
         self._peer_by_display = {}
 

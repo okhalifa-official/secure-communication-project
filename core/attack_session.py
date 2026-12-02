@@ -38,12 +38,13 @@ DEFAULT_NETWORK_PASSWORD = sim_network.NETWORK_PASSWORD
 class RelaySession:
     """One relayed call: victim <-> attacker <-> target."""
 
-    def __init__(self, tool, victim_ch, victim_audio_port, target):
+    def __init__(self, tool, victim_ch, victim_audio_port, target, victim_name="Unknown"):
         self.tool = tool
         self.victim_ch = victim_ch
         self.victim_ip = victim_ch.peer_ip
         self.victim_audio_port = victim_audio_port
         self.target = target
+        self.victim_name = victim_name
         self.target_ch = None
         self.sock_v = make_audio_socket()   # victim's voice arrives here
         self.sock_t = make_audio_socket()   # target's voice arrives here
@@ -52,10 +53,12 @@ class RelaySession:
     def start(self):
         try:
             self.target_ch = connection.connect_to_ip(self.target["ip"], self.target["port"], 5)
-            # ask the real target for a call, advertising OUR audio port so the
-            # target sends its voice to us, not straight to the victim
+            # ask the real target for a call, forwarding the VICTIM's real name
+            # (so the target sees the genuine caller, not our spoof name) and
+            # advertising OUR audio port so the target sends its voice to us,
+            # not straight to the victim.
             self.target_ch.send_json({"type": "request",
-                                      "name": self.tool.spoof_name or "Unknown",
+                                      "name": self.victim_name or "Unknown",
                                       "audio_port": self.sock_t.getsockname()[1]})
             self.target_ch.sock.settimeout(60)
             reply = self.target_ch.recv_json()
@@ -525,9 +528,10 @@ class AttackSession:
         if busy:
             self._drop(ch, "busy"); return
 
-        self.log(f"victim {ch.peer_ip} ('{msg.get('name')}') connected "
-                 f"→ forwarding to {target['name']}")
-        session = RelaySession(self, ch, msg["audio_port"], target)
+        victim_name = str(msg.get("name", "Unknown"))[:64]
+        self.log(f"victim {ch.peer_ip} ('{victim_name}') connected "
+                 f"→ forwarding to {target['name']} as '{victim_name}'")
+        session = RelaySession(self, ch, msg["audio_port"], target, victim_name)
         with self.lock:
             self.session = session
         if not session.start():
