@@ -6,6 +6,8 @@ weak network password is dangerous (it falls to a short wordlist) while a
 strong one resists guessing.
 """
 
+from typing import Callable, Sequence
+
 # Small hard-coded list of common weak passwords for the demo. Deliberately
 # contains no strong/exotic password.
 DEFAULT_WORDLIST: list[str] = [
@@ -35,7 +37,11 @@ class SimNetwork:
         return password == self._password
 
 
-def brute_force_network_password(network, wordlist=DEFAULT_WORDLIST, on_try=None):
+def brute_force_network_password(
+    network: SimNetwork,
+    wordlist: Sequence[str] = DEFAULT_WORDLIST,
+    on_try: Callable[[str, int], None] | None = None,
+) -> str | None:
     """Try each wordlist entry against a SimNetwork (classroom simulation only).
 
     Takes no IP/host/device argument: the network password is guessed without

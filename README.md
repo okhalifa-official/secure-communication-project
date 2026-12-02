@@ -13,17 +13,16 @@ The app is a single window with **four tabs, one per objective**:
 | **4 · Attack** | The man-in-the-middle demo tool |
 
 The **UI, networking and audio are provided and work.** The **security science**
-lives in `core/objectives/`. The handshake and the attack logic are written as
-functions with detailed, code-free TODOs in their docstrings; the three
-cryptographic **primitives** — AES-128, single DES and RSA — are written **from
-scratch by the project owner** (no crypto libraries), guided by
-**`docs/crypto_implementation_guide.md`**. Everything built on top of those
-primitives (CTR mode, the RSA key exchange, the cipher selector, the attacks, the
-simulated network) is already provided.
+lives in `core/objectives/`. The only code the project owner writes is the nine
+cryptographic **primitives** — AES-128, single DES and RSA — written **from
+scratch** (no crypto libraries), guided by
+**`docs/crypto_implementation_guide.md`**. Everything built on top of them (CTR
+mode, the RSA key exchange, the cipher selector, the handshake and the attack
+logic, the simulated network) is already provided.
 
-> The app always runs. An unimplemented function shows a friendly
-> `⚠ implement Objective X` message instead of crashing, so you can build it up
-> one objective at a time.
+> The app always runs. An unimplemented primitive shows a friendly
+> `⚠ Implement aes_key_expansion — see docs/crypto_implementation_guide.md`
+> message instead of crashing, so you can build it up one primitive at a time.
 
 ## Install
 

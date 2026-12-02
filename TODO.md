@@ -6,8 +6,9 @@ a set of functions in `core/objectives/`. Each has a detailed step-by-step TODO
 what you can call.
 
 Tick a box when its function is implemented **and** you've seen it work in the app.
-The app runs at every stage — an unfinished function just shows a friendly
-`⚠ implement Objective X` message instead of crashing.
+The app runs at every stage — an unimplemented primitive just shows a friendly
+`⚠ Implement aes_key_expansion — see docs/crypto_implementation_guide.md`
+message instead of crashing.
 
 Legend:  `[x]` provided / done · `[ ]` you implement (to do).
 
@@ -79,7 +80,7 @@ random key.
 - **Self-check:** the known-answer tests in `tests/test_crypto.py` (AES FIPS-197, DES, RSA round-trip) are **skipped** until you finish. Delete a test's `@pytest.mark.skip` decorator and run `python -m pytest tests/test_crypto.py`; green = the primitive is correct.
 - **Done when:** a call with the SAME passphrase sounds clear under both AES and DES; a DIFFERENT passphrase sounds like noise; Encryption tab shows "Key installed · fingerprint …" matching on both devices.
 
-> Until the primitives exist, the app still launches; starting a call shows the friendly `⚠ implement Objective 3` message.
+> Until the primitives exist, the app still launches; starting a call shows the friendly `⚠ Implement aes_key_expansion — see docs/crypto_implementation_guide.md` message.
 
 ## Objective 4 — Man in the middle  · `core/objectives/attack.py`
 

@@ -74,8 +74,9 @@ class AttackTab(ctk.CTkFrame):
                      fg_color=t.FIELD, border_color=t.BORDER, text_color=t.TEXT,
                      placeholder_text="leave blank to try the default"
                      ).grid(row=1, column=1, sticky="ew", padx=(10, 10))
-        c.ghost_button(net, "Join network (brute force)", self._crack_network
-                       ).grid(row=1, column=2, sticky="e", padx=(0, 14))
+        self.crack_btn = c.ghost_button(net, "Join network (brute force)",
+                                        self._crack_network)
+        self.crack_btn.grid(row=1, column=2, sticky="e", padx=(0, 14))
         self.joined_label = ctk.CTkLabel(net, text="not joined", font=t.font(12, "bold"),
                                          text_color=t.RED, anchor="w")
         self.joined_label.grid(row=2, column=0, columnspan=3, sticky="w", padx=14, pady=(8, 0))
@@ -152,7 +153,18 @@ class AttackTab(ctk.CTkFrame):
     def _crack_network(self):
         # crack_network() iterates a wordlist and must not block the UI thread;
         # progress/result arrive through the usual session.events log stream.
-        threading.Thread(target=self.a.crack_network, daemon=True).start()
+        # Disable the button while the crack is in-flight so a double-click can't
+        # spawn two daemon threads; re-enable it from the worker's finally,
+        # scheduled back onto the UI thread via after().
+        self.crack_btn.configure(state="disabled")
+
+        def worker():
+            try:
+                self.a.crack_network()
+            finally:
+                self.after(0, lambda: self.crack_btn.configure(state="normal"))
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _pick_target(self, pid):
         peer = next((p for p in self.a.peers() if p["id"] == pid), None)
