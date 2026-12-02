@@ -23,6 +23,7 @@ from core.attack_session import AttackSession
 from core.session import CallSession
 from ui import components as c
 from ui import theme as t
+from ui.login import LoginGate
 from ui.tab_attack import AttackTab
 from ui.tab_connect import ConnectTab
 from ui.tab_encryption import EncryptionTab
@@ -35,11 +36,31 @@ class AppWindow(ctk.CTk):
         t.init(self)
         self.configure(fg_color=t.BG)
         self.title("SecureComm — Secure Communication Project")
-        self.minsize(900, 720)
-        self.geometry("1000x840")
+        self.minsize(1000, 760)
+        self.geometry("1060x900")
 
-        self.session = CallSession(name)
+        self._name = name
+        self.session = None
+        self.attack = None
+        self._polling = False
+
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+
+        # Gate the whole app behind the network login. The main UI is only
+        # built once the user joins (by password, or by brute force = MITM).
+        self._gate = LoginGate(self, on_success=self._enter_app)
+        self._gate.pack(fill="both", expand=True)
+
+    # ----------------------------------------------------- post-login startup
+    def _enter_app(self, via_bruteforce):
+        self._gate.destroy()
+        self._gate = None
+
+        self.session = CallSession(self._name)
         self.attack = AttackSession()
+        # Being past the login means we are ON the network, so the attacker is
+        # already joined and may relay immediately (no second gate in-app).
+        self.attack.joined = True
 
         # One shared passphrase variable so the cipher+key set on the Connect
         # tab and the preview on the Encryption tab always agree.
@@ -50,10 +71,12 @@ class AppWindow(ctk.CTk):
         self._build_header()
         self._build_body()
 
+        how = "brute-forced the password (MITM)" if via_bruteforce else "entered the password"
+        trace.emit(trace.SYSTEM, f"joined the network · {how}")
         trace.emit(trace.SYSTEM, f"SecureComm ready · this device: "
                                  f"{self.session.name} @ {self.session.local_ip()}")
 
-        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self._polling = True
         self._poll()
 
     # --------------------------------------------------------------- header
@@ -77,7 +100,7 @@ class AppWindow(ctk.CTk):
         body.columnconfigure(1, weight=0)   # log sidebar fixed width
         body.rowconfigure(0, weight=1)
         self._build_tabs(body)
-        self.logbar = c.LogSidebar(body, width=340)
+        self.logbar = c.LogSidebar(body, width=320)
         self.logbar.grid(row=0, column=1, sticky="ns", padx=(14, 0))
 
     def _build_tabs(self, parent):
@@ -145,8 +168,10 @@ class AppWindow(ctk.CTk):
 
     def _on_close(self):
         try:
-            self.session.close()
-            self.attack.close()
+            if self.session is not None:
+                self.session.close()
+            if self.attack is not None:
+                self.attack.close()
         finally:
             self.destroy()
 

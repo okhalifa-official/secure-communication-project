@@ -8,8 +8,13 @@ strong one resists guessing.
 
 from typing import Callable, Sequence
 
-# Small hard-coded list of common weak passwords for the demo. Deliberately
-# contains no strong/exotic password.
+# The one hard-coded network password for the whole app. A legitimate user must
+# know it to log in; the MITM does not know it and has to brute-force it.
+NETWORK_PASSWORD = "MSA LOVES YOU"
+
+# Small hard-coded list of candidate passwords the attacker tries. The real
+# password is included (near the end) so the demo brute force can succeed after
+# a few wrong guesses.
 DEFAULT_WORDLIST: list[str] = [
     "0000",
     "1234",
@@ -19,6 +24,7 @@ DEFAULT_WORDLIST: list[str] = [
     "qwerty",
     "11111111",
     "letmein",
+    "MSA LOVES YOU",
 ]
 
 

@@ -72,12 +72,9 @@ class ConnectTab(ctk.CTkFrame):
 
         ctk.CTkLabel(
             enc,
-            text=("Type a passphrase like entering a password — e.g. “river-otter-2025”. "
-                  "Both devices must enter the SAME passphrase (it's hashed to the cipher's "
-                  "key size: AES 16 bytes, DES 8). A short or common phrase is the WEAK key "
-                  "the attacker can brute-force. Leave it BLANK for a strong random key — the "
-                  "two devices still agree on it automatically over RSA, so they don't need "
-                  "to match."),
+            text=("Like a password — e.g. “river-otter-2025”. Hashed to the key size "
+                  "(AES 16 B / DES 8 B). Short/common = a WEAK key the attacker can "
+                  "brute-force. Leave BLANK for a strong random key (agreed over RSA)."),
             font=t.font(11), text_color=t.FAINT, wraplength=430, justify="left",
             anchor="w").grid(row=5, column=0, sticky="w", padx=14, pady=(0, 6))
 

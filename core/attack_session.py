@@ -29,10 +29,10 @@ from core.objectives import attack, connection, crypto
 
 OFF, LISTEN, ALTER, SPOOF, RELAY = "off", "listen", "alter", "spoof", "relay"
 CAPTURE_LIMIT = 200   # packets kept for the brute-force attempt (4f)
-# The classroom network the attacker must crack before it can relay. The default
-# password is deliberately weak (in sim_network.DEFAULT_WORDLIST) so the demo
-# join succeeds; set_network_password() lets the instructor swap it.
-DEFAULT_NETWORK_PASSWORD = "1234"
+# The classroom network the attacker must be on to relay. The password is the
+# single hard-coded network password (sim_network.NETWORK_PASSWORD); you join it
+# at the login screen (by knowing it, or by brute-forcing it).
+DEFAULT_NETWORK_PASSWORD = sim_network.NETWORK_PASSWORD
 
 
 class RelaySession:
