@@ -247,7 +247,7 @@ class AttackSession:
             return packet
         try:
             if self.mode == LISTEN:
-                self._listen(packet)
+                self._listen(packet, direction)
                 return packet                                   # read-only
             if self.mode == ALTER:
                 return attack.alter_message(packet, direction, self.attacker_key)   # 4e
@@ -277,12 +277,30 @@ class AttackSession:
         return attack.relay_message(packet, key_in, key_out, self._spoof_algo,
                                     salt_in, salt_out, direction)
 
-    def _listen(self, packet):
-        """Decrypt a copy with the attacker key and play it (passive eavesdrop).
-        Uses the OBSERVED algorithm + salt (read off the wire) with the attacker
-        key -- so it only yields real voice if the key AND salt are right."""
-        plain = crypto.decrypt_with(packet, self.attacker_key,
-                                    self.observed_algo, self.observed_salt)
+    def _listen(self, packet, direction):
+        """Decrypt a copy of a relayed packet and play it (passive eavesdrop).
+
+        The key/salt/algo depend on how the attacker got the key:
+          - after a 4g key-spoof (self.spoof set) we hold one key per leg, so we
+            decrypt the packet with the key/salt for the side it CAME from
+            (self._keys[direction]/self._salts[direction] -- the same IN key the
+            transparent relay uses to decrypt that direction). This makes the
+            strong-key passive eavesdrop play the real voice.
+          - otherwise (brute-force / manual key path) we use the attacker key
+            with the algorithm + salt OBSERVED on the wire -- so it only yields
+            real voice if the key AND salt are right.
+        """
+        if self.spoof is not None:
+            key = self._keys[direction]
+            salt = self._salts[direction]
+            algo = self._spoof_algo
+        else:
+            key = self.attacker_key
+            salt = self.observed_salt
+            algo = self.observed_algo
+        if not key:                                 # nothing to decrypt with yet
+            return
+        plain = crypto.decrypt_with(packet, key, algo, salt)
         if plain and len(plain) == HEADER.size + BYTES_PER_PACKET:
             self.decoded_ok += 1
             self._enqueue(plain[HEADER.size:])

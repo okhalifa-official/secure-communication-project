@@ -155,6 +155,7 @@ def test_listen_decrypts_with_observed_salt(toy_cipher):
     obj = AttackSession.__new__(AttackSession)
     key = crypto.generate_key("hunter2", "AES")
     salt = b"\x09" * 8
+    obj.spoof = None                          # brute-force / manual key path
     obj.attacker_key = key
     obj.observed_algo = "AES"
     obj.observed_salt = salt
@@ -164,7 +165,7 @@ def test_listen_decrypts_with_observed_salt(toy_cipher):
 
     pcm = _silence_pcm()
     packet = crypto.encrypt_with(voice.packetize(pcm, 7), key, "AES", salt)
-    obj._listen(packet)
+    obj._listen(packet, "victim->target")
 
     assert obj.decoded_ok == 1
     assert enqueued == [pcm]
@@ -175,6 +176,7 @@ def test_listen_wrong_salt_is_noise_not_decoded(toy_cipher):
     output is still header+payload sized, but does NOT match the sender's PCM."""
     obj = AttackSession.__new__(AttackSession)
     key = crypto.generate_key("hunter2", "AES")
+    obj.spoof = None                          # brute-force / manual key path
     obj.attacker_key = key
     obj.observed_algo = "AES"
     obj.observed_salt = b"\x00" * 8          # wrong salt
@@ -184,11 +186,48 @@ def test_listen_wrong_salt_is_noise_not_decoded(toy_cipher):
 
     pcm = _silence_pcm()
     packet = crypto.encrypt_with(voice.packetize(pcm, 7), key, "AES", b"\x09" * 8)
-    obj._listen(packet)
+    obj._listen(packet, "victim->target")
 
     # It is still "decoded" (right size) but the PCM is garbage, not the real one.
     assert obj.decoded_ok == 1
     assert enqueued and enqueued[0] != pcm
+
+
+def test_listen_uses_spoof_keys_when_armed(toy_cipher):
+    """After a 4g key-spoof, passive listen decrypts each direction with THAT
+    leg's spoofed key/salt (self._keys/_salts), ignoring the attacker key -- so
+    the strong-key eavesdrop plays the real voice. The per-direction key must be
+    the one that DECRYPTS a packet travelling in that direction (same IN key the
+    transparent relay uses)."""
+    obj = AttackSession.__new__(AttackSession)
+    key_a = crypto.generate_key("victim-leg", "AES")   # victim leg
+    key_b = crypto.generate_key("target-leg", "AES")   # target leg
+    salt_a = b"\x0a" * 8
+    salt_b = b"\x0b" * 8
+    obj.spoof = attack.SpoofResult(key_a, key_b, "AES", salt_a, salt_b)
+    obj._keys = {"victim->target": key_a, "target->victim": key_b}
+    obj._salts = {"victim->target": salt_a, "target->victim": salt_b}
+    obj._spoof_algo = "AES"
+    # attacker key is empty/wrong -- it must be IGNORED while a spoof is held
+    obj.attacker_key = b""
+    obj.observed_algo = "AES"
+    obj.observed_salt = b""
+    obj.decoded_ok = 0
+    enqueued = []
+    obj._enqueue = lambda pcm: enqueued.append(pcm)
+
+    pcm = _silence_pcm()
+    # a victim->target packet is encrypted by the victim with the victim-leg key
+    packet_vt = crypto.encrypt_with(voice.packetize(pcm, 7), key_a, "AES", salt_a)
+    obj._listen(packet_vt, "victim->target")
+    assert obj.decoded_ok == 1
+    assert enqueued == [pcm]
+
+    # a target->victim packet is encrypted by the target with the target-leg key
+    packet_tv = crypto.encrypt_with(voice.packetize(pcm, 8), key_b, "AES", salt_b)
+    obj._listen(packet_tv, "target->victim")
+    assert obj.decoded_ok == 2
+    assert enqueued == [pcm, pcm]
 
 
 # =========================================================================
