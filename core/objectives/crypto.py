@@ -317,78 +317,70 @@ def exchange_key(channel, is_initiator: bool, local_key: bytes) -> bytes:
         return bytes.fromhex(peer_message["key"])
 
 # ==========================================================================
-# 3c -- encrypt
+# 3c / 3d -- encrypt & decrypt (CTR mode over the selected block cipher)
 # ==========================================================================
+
+_HEADER_BYTES = 4        # 4-byte big-endian sequence number, left in the clear
+_PAYLOAD_BYTES = 640     # raw PCM per packet (20 ms @ 16 kHz, 16-bit mono)
+
+
+def _ctr_xor(packet: bytes, key: bytes, algo: str, salt: bytes) -> bytes:
+    """CTR-transform a packet's payload; the 4-byte header stays clear."""
+    block_size = ALGO_BLOCK[algo]
+    header, payload = packet[:_HEADER_BYTES], packet[_HEADER_BYTES:]
+    seq = int.from_bytes(header, "big")
+    # CTR nonce (pinned layout -- the MITM tooling reuses it verbatim):
+    #   nonce = int(salt) * 2**32 + seq          (integer, big-endian salt)
+    #   keystream block j = E_key((nonce + j) mod 2**(8*block_size)) as
+    #   block_size big-endian bytes. Keystream is truncated to the payload
+    #   length and XORed in; CTR is symmetric so decrypt is the same op.
+    nonce = int.from_bytes(salt, "big") * (2 ** 32) + (seq & 0xFFFFFFFF)
+    modulus = 2 ** (8 * block_size)
+    encrypt_block = _block_encryptor(algo, key)
+    n_blocks = -(-len(payload) // block_size)
+    keystream = b"".join(
+        encrypt_block(((nonce + j) % modulus).to_bytes(block_size, "big"))
+        for j in range(n_blocks))
+    xored = bytes(p ^ k for p, k in zip(payload, keystream))
+    return header + xored
+
+
+def encrypt_with(packet: bytes, key: bytes, algo: str, salt: bytes) -> bytes:
+    """
+    Encrypt one voice packet with an EXPLICIT key/algorithm/salt (no module
+    state). Header (sequence number) stays in the clear; the PCM payload is
+    CTR-encrypted. Length-preserving.
+    """
+    return _ctr_xor(packet, key, algo, salt)
+
+
+def decrypt_with(packet: bytes, key: bytes, algo: str, salt: bytes):
+    """
+    Inverse of encrypt_with() (CTR is symmetric). Returns None for an empty
+    key or a packet that is not header + payload sized.
+    """
+    if not key or len(packet) != _HEADER_BYTES + _PAYLOAD_BYTES:
+        return None
+    return _ctr_xor(packet, key, algo, salt)
+
 
 def encrypt(plaintext: bytes) -> bytes:
     """
-    Encrypt one outgoing packet with repeating-key byte addition modulo 256.
-
-    Called by the audio plumbing for EVERY voice packet before it is sent, so
-    it must be fast and must take only the plaintext -- read the key from
-    get_session_key().
-
-    `plaintext` is the full packet: a 4-byte sequence number followed by raw
-    16-bit PCM audio (see Objective 2). You may encrypt the whole thing.
-
-    API AVAILABLE TO YOU
-        get_session_key() -> bytes          the shared key (provided)
-        bytes((a + b) % 256 for ...)        add byte values modulo 256
-        int.from_bytes / int.to_bytes       byte<->int maths
-        the `hmac` / `hashlib` modules       if you add authentication
-
-    STEPS:
-      1. Read the key with get_session_key(); if it is empty, raise ValueError.
-      2. Add the repeating key bytes modulo 256; decrypt() reverses this.
-      3. Return the ciphertext bytes to put on the wire.
-
-    CONSTRAINT
-        decrypt(encrypt(x)) must equal x when both sides share the key.
-        Try not to change the length drastically -- the receiver checks the
-        packet size (header + PCM). If you add an IV/nonce or MAC, account for
-        it in decrypt().
-
-    RETURNS
-        bytes -- what gets sent over UDP.
+    Encrypt one outgoing packet with the session key, selected algorithm and
+    per-call salt. Raises ValueError if no session key is installed.
     """
     key = get_session_key()
     if not key:
         raise ValueError("Cannot encrypt without an installed session key")
-    encrypted = bytearray(len(plaintext))
-    for i in range(len(plaintext)):
-        encrypted[i] = (plaintext[i] + key[i % len(key)]) % 256
-    return bytes(encrypted)
+    return encrypt_with(plaintext, key, get_algorithm(), get_call_salt())
 
-# ==========================================================================
-# 3d -- decrypt
-# ==========================================================================
 
 def decrypt(ciphertext: bytes) -> bytes | None:
     """
-    Decrypt one incoming packet -- the inverse of
-    encrypt(). Called for every packet that arrives.
-
-    `ciphertext` is the bytes received over UDP.
-
-    API AVAILABLE TO YOU
-        get_session_key() -> bytes          the shared key (provided)
-        return None                         drop a bad / forged / replayed packet
-        (same byte/int/hmac tools as encrypt())
-
-    STEPS:
-      1. Return None if no session key is installed.
-      2. Subtract the repeating key bytes modulo 256.
-      3. The audio plumbing checks the recovered packet size and sequence.
-
-    RETURNS
-        bytes  -- the recovered plaintext packet, OR
-        None   -- to drop this packet.
+    Decrypt one incoming packet. Returns None if no session key is installed
+    or the packet is malformed (the caller drops it).
     """
     key = get_session_key()
     if not key:
         return None
-
-    decrypted = bytearray(len(ciphertext))
-    for i in range(len(ciphertext)):
-        decrypted[i] = (ciphertext[i] - key[i % len(key)]) % 256
-    return bytes(decrypted)
+    return decrypt_with(ciphertext, key, get_algorithm(), get_call_salt())
