@@ -58,6 +58,163 @@ def clear_session_key() -> None:
     _session_key = b""
 
 
+# ---- algorithm + per-call salt state ---------------------------------------
+# The voice cipher is selectable: hand-written AES-128 or single DES.
+ALGO_BLOCK = {"AES": 16, "DES": 8}    # block size in bytes
+ALGO_KEYLEN = {"AES": 16, "DES": 8}   # key size in bytes
+
+_algorithm = "AES"
+_call_salt = b""
+
+
+def set_algorithm(name: str) -> None:
+    """[PROVIDED] Choose the voice cipher: "AES" or "DES" (else ValueError)."""
+    global _algorithm
+    if name not in ALGO_BLOCK:
+        raise ValueError(f"Unknown algorithm {name!r}; expected 'AES' or 'DES'")
+    _algorithm = name
+
+
+def get_algorithm() -> str:
+    """[PROVIDED] The currently selected voice cipher ("AES" by default)."""
+    return _algorithm
+
+
+def set_call_salt(salt: bytes) -> None:
+    """[PROVIDED] Install the per-call salt mixed into the cipher's nonce/IV."""
+    global _call_salt
+    _call_salt = bytes(salt)
+
+
+def get_call_salt() -> bytes:
+    """[PROVIDED] The current per-call salt (b"" if none set)."""
+    return _call_salt
+
+
+# ==========================================================================
+# Primitives -- YOURS TO IMPLEMENT from scratch (no crypto libraries).
+# See docs/crypto_implementation_guide.md for the full specification.
+# ==========================================================================
+
+def aes_key_expansion(key16: bytes) -> list:
+    """
+    AES-128 key schedule: expand a 16-byte key into the round keys.
+
+    RETURNS
+        list -- the 11 round keys (each 16 bytes), in the form that
+        aes_encrypt_block()/aes_decrypt_block() expect.
+    """
+    raise NotImplementedError(
+        "Implement aes_key_expansion — see docs/crypto_implementation_guide.md")
+
+
+def aes_encrypt_block(block16: bytes, round_keys: list) -> bytes:
+    """
+    AES-128 encrypt exactly one 16-byte block using the expanded round keys.
+
+    RETURNS
+        bytes -- the 16-byte ciphertext block.
+    """
+    raise NotImplementedError(
+        "Implement aes_encrypt_block — see docs/crypto_implementation_guide.md")
+
+
+def aes_decrypt_block(block16: bytes, round_keys: list) -> bytes:
+    """
+    AES-128 decrypt exactly one 16-byte block -- the inverse of
+    aes_encrypt_block().
+
+    RETURNS
+        bytes -- the 16-byte plaintext block.
+    """
+    raise NotImplementedError(
+        "Implement aes_decrypt_block — see docs/crypto_implementation_guide.md")
+
+
+def des_key_schedule(key8: bytes) -> list:
+    """
+    DES key schedule: derive the 16 round subkeys from an 8-byte key.
+
+    RETURNS
+        list -- the 16 subkeys, in the form that des_encrypt_block()/
+        des_decrypt_block() expect.
+    """
+    raise NotImplementedError(
+        "Implement des_key_schedule — see docs/crypto_implementation_guide.md")
+
+
+def des_encrypt_block(block8: bytes, subkeys: list) -> bytes:
+    """
+    Single-DES encrypt exactly one 8-byte block using the 16 subkeys.
+
+    RETURNS
+        bytes -- the 8-byte ciphertext block.
+    """
+    raise NotImplementedError(
+        "Implement des_encrypt_block — see docs/crypto_implementation_guide.md")
+
+
+def des_decrypt_block(block8: bytes, subkeys: list) -> bytes:
+    """
+    Single-DES decrypt exactly one 8-byte block -- the inverse of
+    des_encrypt_block().
+
+    RETURNS
+        bytes -- the 8-byte plaintext block.
+    """
+    raise NotImplementedError(
+        "Implement des_decrypt_block — see docs/crypto_implementation_guide.md")
+
+
+def rsa_generate_keypair(bits: int = 1024) -> tuple:
+    """
+    Generate an RSA key pair of roughly `bits` bits (random primes, e, d).
+
+    RETURNS
+        tuple -- (public, private), in the form that rsa_encrypt()/
+        rsa_decrypt() expect.
+    """
+    raise NotImplementedError(
+        "Implement rsa_generate_keypair — see docs/crypto_implementation_guide.md")
+
+
+def rsa_encrypt(data: bytes, public) -> bytes:
+    """
+    RSA-encrypt a short `data` blob (e.g. a session key) with the public key.
+
+    RETURNS
+        bytes -- the ciphertext.
+    """
+    raise NotImplementedError(
+        "Implement rsa_encrypt — see docs/crypto_implementation_guide.md")
+
+
+def rsa_decrypt(data: bytes, private) -> bytes:
+    """
+    RSA-decrypt `data` with the private key -- the inverse of rsa_encrypt().
+
+    RETURNS
+        bytes -- the recovered plaintext.
+    """
+    raise NotImplementedError(
+        "Implement rsa_decrypt — see docs/crypto_implementation_guide.md")
+
+
+def _block_encryptor(algo: str, key: bytes):
+    """
+    [PROVIDED] Build a one-argument block-encrypt closure for `algo`
+    ("AES" or "DES") from the primitives above. The key schedule runs once,
+    here, so per-block calls only do the block cipher.
+    """
+    if algo == "AES":
+        rk = aes_key_expansion(key)
+        return lambda block: aes_encrypt_block(block, rk)
+    if algo == "DES":
+        sk = des_key_schedule(key)
+        return lambda block: des_encrypt_block(block, sk)
+    raise ValueError(f"Unknown algorithm {algo!r}; expected 'AES' or 'DES'")
+
+
 # ==========================================================================
 # 3a -- generate a key
 # ==========================================================================
