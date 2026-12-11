@@ -28,6 +28,7 @@ from ui.tab_attack import AttackTab
 from ui.tab_connect import ConnectTab
 from ui.tab_encryption import EncryptionTab
 from ui.tab_voice import VoiceTab
+from ui.tab_wifi import WifiTab
 
 
 class AppWindow(ctk.CTk):
@@ -113,14 +114,16 @@ class AppWindow(ctk.CTk):
             text_color=t.HEAD, border_color=t.BORDER, border_width=1,
             corner_radius=14)
         self.tabs.grid(row=0, column=0, sticky="nsew")
-        for name in ("Connect", "Voice", "Encryption", "Attack"):
+        for name in ("Connect", "Voice", "Encryption", "Attack", "Wi-Fi"):
             self.tabs.add(name)
 
         self.connect_tab = ConnectTab(self.tabs.tab("Connect"), self.session, self.key_var)
         self.voice_tab = VoiceTab(self.tabs.tab("Voice"), self.session)
         self.crypto_tab = EncryptionTab(self.tabs.tab("Encryption"), self.session, self.key_var)
         self.attack_tab = AttackTab(self.tabs.tab("Attack"), self.attack)
-        for widget in (self.connect_tab, self.voice_tab, self.crypto_tab, self.attack_tab):
+        self.wifi_tab = WifiTab(self.tabs.tab("Wi-Fi"))
+        for widget in (self.connect_tab, self.voice_tab, self.crypto_tab,
+                       self.attack_tab, self.wifi_tab):
             widget.pack(fill="both", expand=True)
 
     # ----------------------------------------------------------------- loop

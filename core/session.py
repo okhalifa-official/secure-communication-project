@@ -62,6 +62,12 @@ class CallSession:
         self.passphrase = ""             # from the Encryption tab (may be empty)
         self.algorithm = "AES"           # voice cipher chosen on the Encryption tab
 
+        # Voice changer (SeedVC) -- optional. When armed, the outgoing mic is
+        # replaced by the AI-converted (cloned) voice. See core.objectives.voice_clone.
+        self.cloner = None
+        self.clone_active = False
+        self.clone_reference = None
+
         self._incoming = None            # (channel, info) awaiting the user
 
         self.server, self.control_port = connection.open_listening_port()
@@ -107,6 +113,38 @@ class CallSession:
         with self.lock:
             if self.link is not None:
                 self.link.muted = on
+
+    # ------------------------------------------------------ voice changer (SeedVC)
+    def voice_clone_available(self):
+        """(ok, reason) -- whether the SeedVC AI stack is installed on this machine."""
+        from core.objectives.voice_clone import VoiceCloneEngine
+        return VoiceCloneEngine.available()
+
+    def start_voice_clone(self, reference_wav, steps=6):
+        """Arm the voice changer: your mic comes out in the voice sampled from
+        `reference_wav`. Takes effect on the live call immediately, or on the next
+        call if you aren't in one yet. Returns True if the converter started."""
+        from core.objectives.voice_clone import VoiceCloneEngine
+        if self.cloner is None:
+            self.cloner = VoiceCloneEngine()
+        ok = self.cloner.start(reference_wav, steps=steps)
+        self.clone_active = ok
+        self.clone_reference = reference_wav if ok else None
+        if ok:
+            with self.lock:
+                if self.link is not None:
+                    self.link.mic_source = self.cloner.next_frame
+        return ok
+
+    def stop_voice_clone(self):
+        """Disarm the voice changer and return to the real microphone."""
+        self.clone_active = False
+        self.clone_reference = None
+        with self.lock:
+            if self.link is not None:
+                self.link.mic_source = None
+        if self.cloner is not None:
+            self.cloner.stop()
 
     # ------------------------------------------------------------ outgoing
     def connect(self, peer):
@@ -295,6 +333,10 @@ class CallSession:
                     return
                 self.state = IN_CALL
                 self.link = link
+                # If the voice changer is already armed, route this call's mic
+                # through it from the first packet.
+                if self.clone_active and self.cloner is not None and self.cloner.is_running():
+                    link.mic_source = self.cloner.next_frame
             trace.emit(trace.NET, f"call live with {name} @ {ch.peer_ip} · "
                                   f"voice streaming under {crypto.get_algorithm()}")
             self.emit("status", f"In call with {name} ({ch.peer_ip}). "
@@ -354,6 +396,7 @@ class CallSession:
             self.emit("status", "You hung up.")
 
     def close(self):
+        self.stop_voice_clone()
         self.hang_up()
         self.discovery.close()
         self.server.close()

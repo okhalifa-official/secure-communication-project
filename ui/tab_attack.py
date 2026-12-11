@@ -114,6 +114,8 @@ class AttackTab(ctk.CTkScrollableFrame):
                                           fg_color=t.FIELD, button_color=t.RED,
                                           button_hover_color=t.RED_HI, text_color=t.TEXT)
         self.victim_b.grid(row=1, column=3, sticky="ew", padx=(4, 14), pady=(0, 2))
+        c.ghost_button(real, "Scan network", self.a.scan_network).grid(
+            row=1, column=4, sticky="ew", padx=(4, 14), pady=(0, 2))
         self.mitm_btn = c.danger_button(real, "Poison & intercept", self._toggle_mitm)
         self.mitm_btn.grid(row=2, column=0, columnspan=4, sticky="ew", padx=14, pady=(8, 4))
         self.mitm_status = ctk.CTkLabel(real, text="", font=t.font(11), text_color=t.FAINT,
@@ -194,6 +196,13 @@ class AttackTab(ctk.CTkScrollableFrame):
     def _refresh_mitm(self, peers):
         # keep the two victim dropdowns in sync with discovered devices
         self._peer_by_display = {f"{p['name']} ({p['ip']})": p for p in peers}
+        # also offer any host found by a raw network scan (no app required) that
+        # isn't already represented by an app peer's IP
+        known_ips = {p["ip"] for p in self._peer_by_display.values()}
+        for h in self.a.scanned_hosts:
+            if h["ip"] in known_ips:
+                continue
+            self._peer_by_display[f"{h['ip']}  ({h['mac']})"] = {"ip": h["ip"]}
         values = list(self._peer_by_display.keys()) or ["—"]
         if values != self._menu_values:
             self._menu_values = values

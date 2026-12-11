@@ -21,7 +21,7 @@ import uuid
 
 import sounddevice as sd
 
-from core.net import arp_mitm, sim_network
+from core.net import arp_mitm, netscan, sim_network
 from core.net.audio_io import (BYTES_PER_PACKET, CHANNELS, DTYPE, FRAMES_PER_PACKET,
                                HEADER, SAMPLE_RATE, make_audio_socket)
 from core.net.transport import Channel
@@ -206,6 +206,9 @@ class AttackSession:
 
         self.mitm = None                        # real ARP MITM, when running
 
+        self.scanned_hosts = []                 # [{'ip','mac'}] from scan_network()
+        self._scanning = False
+
         self.server, self.control_port = connection.open_listening_port()
         self.discovery = connection.start_discovery(self.instance_id)
         threading.Thread(target=self._accept_loop, daemon=True).start()
@@ -243,6 +246,28 @@ class AttackSession:
 
     def log(self, line):
         self.events.put(("log", line))
+
+    def scan_network(self):
+        """Full LAN host scan (ping sweep + ARP). Runs on a background thread; results
+        land in self.scanned_hosts and are logged. Safe to call repeatedly."""
+        if self._scanning:
+            self.log("network scan already running"); return
+        self._scanning = True
+
+        def _run():
+            try:
+                hosts = netscan.scan_network()
+            except Exception as e:
+                self.log(f"network scan failed: {e}")
+                hosts = []
+            finally:
+                self._scanning = False
+            self.scanned_hosts = hosts
+            self.log(f"network scan: found {len(hosts)} host(s)")
+            for h in hosts:
+                self.log(f"  {h['ip']}  {h['mac']}")
+
+        threading.Thread(target=_run, daemon=True).start()
 
     # ---------------------------------------------------------------- the tap
     def tap(self, packet, direction):

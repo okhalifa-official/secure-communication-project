@@ -41,6 +41,13 @@ class AudioLink:
         self.sock.settimeout(0.5)
         self.muted = False
 
+        # Optional voice changer: a callable () -> bytes | None. When set, each
+        # outgoing packet carries the frame it returns (one FRAME = BYTES_PER_PACKET
+        # of int16 PCM) INSTEAD of the live mic. None means "not ready yet" and we
+        # send silence, so the real voice never leaks while the changer is armed.
+        # Left as None, the mic is used exactly as before.
+        self.mic_source = None
+
         self.send_seq = 0
         self.last_recv_seq = -1
         self.playback = queue.Queue(maxsize=MAX_BUFFERED_PACKETS)
@@ -54,7 +61,21 @@ class AudioLink:
     def _on_mic_audio(self, indata, frames, time_info, status):
         if self.muted:
             return
-        plaintext = HEADER.pack(self.send_seq) + bytes(indata)
+        payload = bytes(indata)
+        source = self.mic_source
+        if source is not None:
+            # Voice changer armed: replace the live mic with a converted frame.
+            try:
+                frame = source()
+            except Exception:
+                frame = None
+            if frame is None:
+                payload = b"\x00" * len(payload)            # warming up -> silence
+            elif len(frame) == len(payload):
+                payload = frame
+            else:                                           # size mismatch -> pad/trim
+                payload = (frame + b"\x00" * len(payload))[:len(payload)]
+        plaintext = HEADER.pack(self.send_seq) + payload
         self.send_seq = (self.send_seq + 1) & 0xFFFFFFFF
         try:
             self.sock.sendto(self._encrypt(plaintext), self.peer)
