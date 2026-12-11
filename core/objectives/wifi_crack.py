@@ -20,16 +20,27 @@ This module is pure logic (scapy + hashlib/hmac). The UI (ui/tab_wifi.py)
 drives it: load a capture, pick a network, pick a wordlist, and call
 `crack()` on a background thread with progress callbacks.
 """
-import sys
 import hmac
 import hashlib
+import time
 
+# scapy is only needed to READ capture files. Import it softly so a missing
+# scapy can never kill app startup (this module is imported eagerly via the
+# Wi-Fi tab) -- the requirement is enforced at call time instead, where the UI
+# catches it and shows a friendly message. The crypto path (password_matches /
+# crack) uses only hashlib/hmac and works with or without scapy.
 try:
     from scapy.all import rdpcap, Dot11, Dot11Beacon, Dot11Elt, EAPOL
-except ImportError:
-    sys.exit("scapy is required:  .venv/bin/pip install scapy")
+    _SCAPY_OK = True
+except Exception:   # ImportError, or a broken scapy in a frozen bundle
+    rdpcap = Dot11 = Dot11Beacon = Dot11Elt = EAPOL = None
+    _SCAPY_OK = False
 
-import time
+
+def _require_scapy():
+    if not _SCAPY_OK:
+        raise RuntimeError(
+            "scapy is required to read capture files. Install it with: pip install scapy")
 
 
 # ---- the three crypto steps -------------------------------------------------
@@ -175,12 +186,14 @@ def _collect_handshakes(pkts, ssids):
 
 def all_handshakes(pcap_path):
     """Every complete handshake in the capture, as a list (one per network)."""
+    _require_scapy()
     pkts = rdpcap(pcap_path)
     return list(_collect_handshakes(pkts, _ssid_map(pkts)).values())
 
 
 def extract_handshake(pcap_path, want_bssid=None, want_ssid=None):
     """One handshake: the one matching want_bssid/want_ssid, else the first found."""
+    _require_scapy()
     pkts = rdpcap(pcap_path)
     hss = _collect_handshakes(pkts, _ssid_map(pkts))
     for hs in hss.values():

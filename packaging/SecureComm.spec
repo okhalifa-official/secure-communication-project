@@ -14,7 +14,10 @@ Build with:  pyinstaller --noconfirm packaging/SecureComm.spec
 from PyInstaller.utils.hooks import collect_all
 
 datas, binaries, hiddenimports = [], [], []
-for pkg in ("customtkinter", "sounddevice"):
+# scapy: needed by the Wi-Fi WPA2 cracker (ui/tab_wifi -> core.objectives.wifi_crack)
+# and the ARP MITM. It is imported eagerly via the Wi-Fi tab, so it must be bundled
+# or the frozen app would fail to import it at launch.
+for pkg in ("customtkinter", "sounddevice", "scapy"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
