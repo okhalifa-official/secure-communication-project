@@ -22,6 +22,16 @@ final class AudioIO {
     private let playLock = NSLock()
     private var running = false
 
+    // Jitter buffer bound. AVAudioPlayerNode plays scheduled buffers back to
+    // back and never drops, so without a cap any build-up (startup burst,
+    // clock drift, a network batch) becomes permanent added latency that only
+    // grows over the call. We track buffers scheduled-but-not-yet-played and,
+    // when the backlog drifts past the cap, flush and resync to live so the
+    // delay stays bounded (~ maxPendingFrames * 20 ms).
+    private let pendingLock = NSLock()
+    private var pendingFrames = 0
+    private let maxPendingFrames = 6   // ~120 ms ceiling before resync
+
     var onFrame: (([UInt8]) -> Void)?
 
     static func requestMicPermission(_ done: @escaping (Bool) -> Void) {
@@ -68,6 +78,7 @@ final class AudioIO {
         engine.inputNode.removeTap(onBus: 0)
         player.stop()
         engine.stop()
+        pendingLock.lock(); pendingFrames = 0; pendingLock.unlock()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
@@ -124,6 +135,24 @@ final class AudioIO {
         }
         playLock.unlock()
         guard status != .error, out.frameLength > 0 else { return }
-        player.scheduleBuffer(out, completionHandler: nil)
+
+        // Bound the backlog: if we've drifted too far behind live, drop the
+        // stale queue and resync. stop() clears scheduled buffers; play()
+        // restarts the node. Fires only on drift, so steady state is glitch-free.
+        pendingLock.lock()
+        if pendingFrames > maxPendingFrames {
+            player.stop()
+            pendingFrames = 0
+            player.play()
+        }
+        pendingFrames += 1
+        pendingLock.unlock()
+
+        player.scheduleBuffer(out, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            guard let self = self else { return }
+            self.pendingLock.lock()
+            if self.pendingFrames > 0 { self.pendingFrames -= 1 }
+            self.pendingLock.unlock()
+        }
     }
 }

@@ -11,6 +11,7 @@ import queue
 import socket
 import struct
 import threading
+import time
 import traceback
 
 import sounddevice as sd
@@ -24,7 +25,7 @@ FRAME_MS = 20
 FRAMES_PER_PACKET = SAMPLE_RATE * FRAME_MS // 1000   # 320 samples
 BYTES_PER_PACKET = FRAMES_PER_PACKET * CHANNELS * 2  # 640 bytes
 
-MAX_BUFFERED_PACKETS = 10    # ~200 ms; older audio is dropped to keep latency low
+MAX_BUFFERED_PACKETS = 6     # ~120 ms; older audio is dropped to keep latency low
 HEADER = struct.Struct("!I")  # 4-byte big-endian sequence number
 
 
@@ -247,33 +248,70 @@ class AudioLink:
 
     # ---- lifecycle ----
 
-    def start(self):
-        self.running.set()
-        self._receiver = threading.Thread(target=self._receive_loop, daemon=True)
-        self._receiver.start()
-
+    def _open_streams(self, in_dev, out_dev):
+        """Open mic + speaker at the given devices. On any failure, close
+        whatever opened so we never leak a half-open device, then re-raise."""
         stream_args = dict(
             samplerate=SAMPLE_RATE,
             channels=CHANNELS,
             dtype=DTYPE,
             blocksize=FRAMES_PER_PACKET,
         )
-        in_dev, out_dev = input_device(), output_device()
+        mic = sd.RawInputStream(device=in_dev, callback=self._on_mic_audio,
+                                **stream_args)
         try:
-            self._mic = sd.RawInputStream(device=in_dev, callback=self._on_mic_audio,
-                                          **stream_args)
-            self._speaker = sd.RawOutputStream(device=out_dev,
-                                               callback=self._on_speaker_needs_audio,
-                                               **stream_args)
-            self._mic.start()
-            self._speaker.start()
-            trace.emit(trace.VOICE,
-                       f"audio · mic: {_device_name(in_dev)} · speaker: "
-                       f"{_device_name(out_dev)}  (override: SECURECOMM_AUDIO_IN / "
-                       f"SECURECOMM_AUDIO_OUT; use headphones to stop echo)")
+            spk = sd.RawOutputStream(device=out_dev,
+                                     callback=self._on_speaker_needs_audio,
+                                     **stream_args)
         except Exception:
-            self.stop()
+            self._safe_close(mic)
             raise
+        try:
+            mic.start()
+            spk.start()
+        except Exception:
+            self._safe_close(mic)
+            self._safe_close(spk)
+            raise
+        return mic, spk
+
+    @staticmethod
+    def _safe_close(stream):
+        try:
+            stream.stop()
+            stream.close()
+        except Exception:
+            pass
+
+    def start(self):
+        self.running.set()
+        self._receiver = threading.Thread(target=self._receive_loop, daemon=True)
+        self._receiver.start()
+
+        in_dev, out_dev = input_device(), output_device()
+        # PortAudio/CoreAudio can throw a transient internal error (PaErrorCode
+        # -9986) if a device appears/disappears (iPhone Continuity mic,
+        # headphones (un)plugging) just as a stream opens. Don't let that kill
+        # the call: retry, and fall back to the system default device.
+        attempts = [(in_dev, out_dev)]
+        if (in_dev, out_dev) != (None, None):
+            attempts.append((None, None))     # fall back to system default
+        attempts.append((None, None))         # one more plain retry
+        last_err = None
+        for i, (idev, odev) in enumerate(attempts):
+            try:
+                self._mic, self._speaker = self._open_streams(idev, odev)
+                trace.emit(trace.VOICE,
+                           f"audio · mic: {_device_name(idev)} · speaker: "
+                           f"{_device_name(odev)}  (override: SECURECOMM_AUDIO_IN / "
+                           f"SECURECOMM_AUDIO_OUT; use headphones to stop echo)")
+                return
+            except Exception as e:
+                last_err = e
+                if i + 1 < len(attempts):
+                    time.sleep(0.3)           # let the device graph settle
+        self.stop()
+        raise last_err
 
     def stop(self):
         self.running.clear()
