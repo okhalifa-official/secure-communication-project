@@ -13,7 +13,12 @@ Build with:  pyinstaller --noconfirm --distpath dist --workpath build packaging/
 from PyInstaller.utils.hooks import collect_all
 
 datas, binaries, hiddenimports = [], [], []
-for pkg in ("customtkinter", "sounddevice", "_sounddevice_data"):
+# Keep this list in step with packaging/SecureComm.spec (macOS):
+#   scapy    -- Wi-Fi WPA2 cracker (ui/tab_wifi -> core.objectives.wifi_crack);
+#               uses dynamic imports, so collect it whole or the feature breaks.
+#   zeroconf -- Bonjour/mDNS discovery (core/net/bonjour.py) so the Mac/Windows
+#               app and the iOS endpoints find each other; also dynamic imports.
+for pkg in ("customtkinter", "sounddevice", "_sounddevice_data", "scapy", "zeroconf"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
