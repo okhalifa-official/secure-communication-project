@@ -1,0 +1,39 @@
+name: SecureCommPhone
+options:
+  bundleIdPrefix: com.securecomm
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  SecureCommPhone:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: ../SecureCommKit/Sources/SecureCommCrypto
+        group: SecureCommCrypto
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.securecomm.phone
+        PRODUCT_NAME: SecureCommPhone
+        INFOPLIST_FILE: Sources/Info.plist
+        ENABLE_PREVIEWS: NO
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: SecureComm
+        UILaunchScreen: {}
+        NSMicrophoneUsageDescription: SecureComm needs the microphone to carry your voice in an encrypted call.
+        NSLocalNetworkUsageDescription: SecureComm connects to your call partner over the local network.
+        UIBackgroundModes: [audio]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
