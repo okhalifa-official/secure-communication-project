@@ -5,8 +5,6 @@ AttackSession. Use only on your own calls, on your own network -- this is a
 teaching tool.
 """
 
-import threading
-
 import customtkinter as ctk
 
 from core.attack_session import ALTER, LISTEN, OFF, RELAY, SPOOF
@@ -31,8 +29,6 @@ class AttackTab(ctk.CTkScrollableFrame):
 
     def _build(self):
         self.columnconfigure(0, weight=1)
-        self._menu_values = []
-        self._peer_by_display = {}
 
         warn = ctk.CTkLabel(self, text="⚠  Man-in-the-middle demo — use only on "
                                       "your own calls, on your own network.",
@@ -97,34 +93,12 @@ class AttackTab(ctk.CTkScrollableFrame):
                        ).grid(row=0, column=0, columnspan=2, sticky="ew", pady=3)
         c.ghost_button(acts, "Brute force key", self.a.run_brute_force
                        ).grid(row=1, column=0, columnspan=2, sticky="ew", pady=3)
-
-        # ---- REAL ARP man-in-the-middle (needs sudo + scapy) ----
-        real = c.Card(self)
-        real.grid(row=3, column=0, sticky="ew", pady=(0, 10))
-        real.columnconfigure((1, 3), weight=1)
-        c.caption(real, "REAL INTERCEPTION — ARP POISONING (needs sudo)", 11, t.FAINT).grid(
-            row=0, column=0, columnspan=4, sticky="w", padx=14, pady=(12, 6))
-        c.field_label(real, "Between").grid(row=1, column=0, sticky="w", padx=(14, 4), pady=(0, 2))
-        self.victim_a = ctk.CTkOptionMenu(real, values=["—"], width=150,
-                                          fg_color=t.FIELD, button_color=t.RED,
-                                          button_hover_color=t.RED_HI, text_color=t.TEXT)
-        self.victim_a.grid(row=1, column=1, sticky="ew", padx=4, pady=(0, 2))
-        c.field_label(real, "and").grid(row=1, column=2, sticky="w", padx=4, pady=(0, 2))
-        self.victim_b = ctk.CTkOptionMenu(real, values=["—"], width=150,
-                                          fg_color=t.FIELD, button_color=t.RED,
-                                          button_hover_color=t.RED_HI, text_color=t.TEXT)
-        self.victim_b.grid(row=1, column=3, sticky="ew", padx=(4, 14), pady=(0, 2))
-        c.ghost_button(real, "Scan network", self.a.scan_network).grid(
-            row=1, column=4, sticky="ew", padx=(4, 14), pady=(0, 2))
-        self.mitm_btn = c.danger_button(real, "Poison & intercept", self._toggle_mitm)
-        self.mitm_btn.grid(row=2, column=0, columnspan=4, sticky="ew", padx=14, pady=(8, 4))
-        self.mitm_status = ctk.CTkLabel(real, text="", font=t.font(11), text_color=t.FAINT,
-                                        anchor="w", justify="left", wraplength=500)
-        self.mitm_status.grid(row=3, column=0, columnspan=4, sticky="w", padx=14, pady=(0, 12))
+        c.ghost_button(acts, "Scan network", self.a.scan_network
+                       ).grid(row=2, column=0, columnspan=2, sticky="ew", pady=3)
 
         # ---- targets ----
         tgt = c.Card(self)
-        tgt.grid(row=4, column=0, sticky="nsew", pady=(0, 10))
+        tgt.grid(row=3, column=0, sticky="nsew", pady=(0, 10))
         tgt.columnconfigure(0, weight=1)
         tgt.rowconfigure(1, weight=1)
         c.heading(tgt, "Forward victims to — real target").grid(
@@ -138,9 +112,9 @@ class AttackTab(ctk.CTkScrollableFrame):
         # ---- stats + log ----
         self.stats = ctk.CTkLabel(self, text="packets intercepted: 0", font=t.mono(11),
                                   text_color=t.MUTED, anchor="w")
-        self.stats.grid(row=5, column=0, sticky="ew", pady=(0, 4))
+        self.stats.grid(row=4, column=0, sticky="ew", pady=(0, 4))
         self.log = c.LogPanel(self, height=120)
-        self.log.grid(row=6, column=0, sticky="ew", pady=(0, 10))
+        self.log.grid(row=5, column=0, sticky="ew", pady=(0, 10))
 
     # -------------------------------------------------------------- actions
     def _toggle_adv(self):
@@ -155,18 +129,6 @@ class AttackTab(ctk.CTkScrollableFrame):
     def _pick_target(self, pid):
         peer = next((p for p in self.a.peers() if p["id"] == pid), None)
         self.a.set_target(peer)
-
-    def _toggle_mitm(self):
-        if self.a.real_mitm_running():
-            self.a.stop_real_mitm()
-            return
-        a = self._peer_by_display.get(self.victim_a.get())
-        b = self._peer_by_display.get(self.victim_b.get())
-        if a is None or b is None:
-            self.a.log("pick two devices to intercept between"); return
-        # MAC resolution can block for a moment -> run off the UI thread
-        threading.Thread(target=lambda: self.a.start_real_mitm(a["ip"], b["ip"]),
-                         daemon=True).start()
 
     # -------------------------------------------------------------- events
     def on_log(self, line):
@@ -191,40 +153,3 @@ class AttackTab(ctk.CTkScrollableFrame):
         if self.a.mode != OFF and self.a.intercepted:
             note = f"   |   decoded with key: {self.a.decoded_ok}"
         self.stats.configure(text=f"packets intercepted: {self.a.intercepted}{note}")
-        self._refresh_mitm(peers)
-
-    def _refresh_mitm(self, peers):
-        # keep the two victim dropdowns in sync with discovered devices
-        self._peer_by_display = {f"{p['name']} ({p['ip']})": p for p in peers}
-        # also offer any host found by a raw network scan (no app required) that
-        # isn't already represented by an app peer's IP
-        known_ips = {p["ip"] for p in self._peer_by_display.values()}
-        for h in self.a.scanned_hosts:
-            if h["ip"] in known_ips:
-                continue
-            self._peer_by_display[f"{h['ip']}  ({h['mac']})"] = {"ip": h["ip"]}
-        values = list(self._peer_by_display.keys()) or ["—"]
-        if values != self._menu_values:
-            self._menu_values = values
-            for menu in (self.victim_a, self.victim_b):
-                cur = menu.get()
-                menu.configure(values=values)
-                if cur not in values:
-                    menu.set(values[0])
-
-        running = self.a.real_mitm_running()
-        ready = self.a.real_mitm_readiness()
-        if running:
-            self.mitm_btn.configure(text="Stop intercept", state="normal", fg_color=t.RED)
-            self.mitm_status.configure(text="REAL ARP MITM running — capturing traffic. "
-                                            "Use “Brute force key” on a weak key.",
-                                       text_color=t.RED)
-        elif ready == "ready":
-            self.mitm_btn.configure(text="Poison & intercept", state="normal", fg_color=t.RED)
-            self.mitm_status.configure(text="Ready. Pick the two devices in the call and "
-                                            "start. Real ARP poisoning on your own LAN.",
-                                       text_color=t.FAINT)
-        else:
-            self.mitm_btn.configure(text="Poison & intercept", state="disabled",
-                                    fg_color=t.FIELD_HI)
-            self.mitm_status.configure(text=ready, text_color=t.AMBER)

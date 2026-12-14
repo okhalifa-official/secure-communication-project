@@ -23,7 +23,6 @@ from core.attack_session import AttackSession
 from core.session import CallSession
 from ui import components as c
 from ui import theme as t
-from ui.login import LoginGate
 from ui.tab_attack import AttackTab
 from ui.tab_connect import ConnectTab
 from ui.tab_encryption import EncryptionTab
@@ -47,20 +46,15 @@ class AppWindow(ctk.CTk):
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
-        # Gate the whole app behind the network login. The main UI is only
-        # built once the user joins (by password, or by brute force = MITM).
-        self._gate = LoginGate(self, on_success=self._enter_app)
-        self._gate.pack(fill="both", expand=True)
+        # Start straight in the main app (no network-login gate).
+        self._enter_app()
 
-    # ----------------------------------------------------- post-login startup
-    def _enter_app(self, via_bruteforce):
-        self._gate.destroy()
-        self._gate = None
-
+    # --------------------------------------------------------------- startup
+    def _enter_app(self):
         self.session = CallSession(self._name)
         self.attack = AttackSession()
-        # Being past the login means we are ON the network, so the attacker is
-        # already joined and may relay immediately (no second gate in-app).
+        # The attacker is considered already on the network, so it may relay
+        # immediately.
         self.attack.joined = True
 
         # One shared passphrase variable so the cipher+key set on the Connect
@@ -72,8 +66,6 @@ class AppWindow(ctk.CTk):
         self._build_header()
         self._build_body()
 
-        how = "brute-forced the network password" if via_bruteforce else "network password accepted"
-        trace.emit(trace.SYSTEM, f"connected · {how}")
         trace.emit(trace.SYSTEM, f"SecureComm ready · this device: "
                                  f"{self.session.name} @ {self.session.local_ip()}")
 
