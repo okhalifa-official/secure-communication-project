@@ -6,6 +6,7 @@ Live two-way audio over UDP:
 The encrypt/decrypt functions are injected into AudioLink (not imported here).
 """
 
+import os
 import queue
 import socket
 import struct
@@ -13,6 +14,8 @@ import threading
 import traceback
 
 import sounddevice as sd
+
+from core import trace
 
 SAMPLE_RATE = 16000          # Hz, enough for speech
 CHANNELS = 1
@@ -23,6 +26,120 @@ BYTES_PER_PACKET = FRAMES_PER_PACKET * CHANNELS * 2  # 640 bytes
 
 MAX_BUFFERED_PACKETS = 10    # ~200 ms; older audio is dropped to keep latency low
 HEADER = struct.Struct("!I")  # 4-byte big-endian sequence number
+
+
+# ==========================================================================
+# Audio device selection
+#
+# The call needs 16 kHz mono input + output. Two problems bite in practice on a
+# laptop and both are fixed here:
+#   * Using a BLUETOOTH headset as the MICROPHONE forces macOS into the
+#     hands-free (SCO) profile -> the whole link drops to low-fi, hissy audio.
+#     So by default we never pick a Bluetooth device as the mic: if the system
+#     default input looks like a headset and a built-in mic exists, we use the
+#     built-in mic. The headset still gets used for OUTPUT (high-quality A2DP),
+#     which is exactly what you want -- headphones for sound, laptop mic for voice.
+#   * Audio coming out of the wrong device (speakers) -> echo. You can now point
+#     output (and input) at a specific device with the env vars below.
+#
+#   SECURECOMM_AUDIO_OUT   device index or name substring for playback (headphones)
+#   SECURECOMM_AUDIO_IN    device index or name substring for the microphone
+#
+# `list_devices()` prints what's available so you can read the names/indices.
+# ==========================================================================
+
+_BLUETOOTH_HINTS = ("freebuds", "airpods", "buds", "headset", "beats",
+                    "bluetooth", "wf-", "wh-", "soundcore", "jabra")
+
+
+def list_devices():
+    """[(index, name, 'in'|'out'|'in/out')] for every audio device."""
+    out = []
+    for i, d in enumerate(sd.query_devices()):
+        io = []
+        if d.get("max_input_channels", 0) > 0:
+            io.append("in")
+        if d.get("max_output_channels", 0) > 0:
+            io.append("out")
+        out.append((i, d["name"], "/".join(io) or "-"))
+    return out
+
+
+def _resolve_device(spec, want_output):
+    """Map an env spec (device index, or a case-insensitive name substring) to a
+    device index, or None for the system default. Only matches devices with the
+    right direction (output vs input)."""
+    if not spec:
+        return None
+    spec = spec.strip()
+    try:
+        return int(spec)
+    except ValueError:
+        pass
+    key = "max_output_channels" if want_output else "max_input_channels"
+    low = spec.lower()
+    try:
+        for i, d in enumerate(sd.query_devices()):
+            if d.get(key, 0) > 0 and low in d["name"].lower():
+                return i
+    except Exception:
+        pass
+    return None
+
+
+def _looks_bluetooth(name):
+    n = (name or "").lower()
+    return any(h in n for h in _BLUETOOTH_HINTS)
+
+
+def _builtin_mic_index():
+    try:
+        for i, d in enumerate(sd.query_devices()):
+            n = d["name"].lower()
+            if d.get("max_input_channels", 0) > 0 and "microphone" in n and \
+                    ("macbook" in n or "built-in" in n or "built in" in n or "imac" in n):
+                return i
+    except Exception:
+        pass
+    return None
+
+
+def output_device():
+    """Playback device: the SECURECOMM_AUDIO_OUT override, else system default."""
+    return _resolve_device(os.environ.get("SECURECOMM_AUDIO_OUT"), want_output=True)
+
+
+def input_device():
+    """Microphone device: the SECURECOMM_AUDIO_IN override; otherwise the system
+    default -- unless that default is a Bluetooth headset (which would force
+    noisy SCO), in which case fall back to the built-in mic."""
+    dev = _resolve_device(os.environ.get("SECURECOMM_AUDIO_IN"), want_output=False)
+    if dev is not None:
+        return dev
+    try:
+        # sd.default.device is an _InputOutputPair (indexable) or a bare int.
+        default = sd.default.device
+        try:
+            default_in = default[0]
+        except (TypeError, IndexError):
+            default_in = default
+        if isinstance(default_in, int) and default_in >= 0:
+            if _looks_bluetooth(sd.query_devices()[default_in]["name"]):
+                builtin = _builtin_mic_index()
+                if builtin is not None:
+                    return builtin
+    except Exception:
+        pass
+    return None
+
+
+def _device_name(index):
+    try:
+        if index is None:
+            return "system default"
+        return sd.query_devices()[index]["name"]
+    except Exception:
+        return f"device {index}"
 
 
 def make_audio_socket():
@@ -141,11 +258,19 @@ class AudioLink:
             dtype=DTYPE,
             blocksize=FRAMES_PER_PACKET,
         )
+        in_dev, out_dev = input_device(), output_device()
         try:
-            self._mic = sd.RawInputStream(callback=self._on_mic_audio, **stream_args)
-            self._speaker = sd.RawOutputStream(callback=self._on_speaker_needs_audio, **stream_args)
+            self._mic = sd.RawInputStream(device=in_dev, callback=self._on_mic_audio,
+                                          **stream_args)
+            self._speaker = sd.RawOutputStream(device=out_dev,
+                                               callback=self._on_speaker_needs_audio,
+                                               **stream_args)
             self._mic.start()
             self._speaker.start()
+            trace.emit(trace.VOICE,
+                       f"audio · mic: {_device_name(in_dev)} · speaker: "
+                       f"{_device_name(out_dev)}  (override: SECURECOMM_AUDIO_IN / "
+                       f"SECURECOMM_AUDIO_OUT; use headphones to stop echo)")
         except Exception:
             self.stop()
             raise
