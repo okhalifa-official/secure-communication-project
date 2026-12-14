@@ -19,7 +19,7 @@ import socket
 import uuid
 import hashlib
 
-from core.net.discovery import Discovery
+from core.net.discovery import Discovery, CombinedDiscovery
 from core.net.transport import Channel
 from core.objectives.types import HandshakeResult
 
@@ -70,13 +70,15 @@ def open_listening_port(host: str = "0.0.0.0", port: int = 0):
 # 1c -- find devices / connect directly                          [PROVIDED]
 # ==========================================================================
 
-def start_discovery(instance_id: str) -> Discovery:
-    """[PROVIDED] Start the UDP-multicast discovery service and return it.
+def start_discovery(instance_id: str) -> CombinedDiscovery:
+    """[PROVIDED] Start discovery (UDP multicast + Bonjour) and return it.
 
     Call `.advertise(name, port)` to become visible, `.peers()` to list who
-    else is visible. See core/net/discovery.py.
+    else is visible. Bonjour (mDNS) is what the iOS/iPadOS endpoints use, so
+    this is what lets phones and the Mac see each other. See
+    core/net/discovery.py and core/net/bonjour.py.
     """
-    disc = Discovery(instance_id)
+    disc = CombinedDiscovery(instance_id)
     disc.start()
     return disc
 

@@ -1,3 +1,4 @@
 sounddevice
 customtkinter
 scapy
+zeroconf

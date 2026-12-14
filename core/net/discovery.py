@@ -125,3 +125,62 @@ class Discovery:
             for peer_id in [p for p, info in self._seen.items() if now - info["last_seen"] > EXPIRY]:
                 del self._seen[peer_id]
             return sorted(self._seen.values(), key=lambda p: (p["name"].lower(), p["ip"]))
+
+
+class CombinedDiscovery:
+    """Discovery that runs BOTH transports at once and merges their peers:
+
+      * the raw UDP-multicast beacon above (Python <-> Python), and
+      * Bonjour / mDNS (core/net/bonjour.py), which the iOS/iPadOS endpoints
+        use because they can't do raw multicast without Apple's entitlement.
+
+    Same interface as Discovery (start / advertise / stop_advertising /
+    peers / close), so it's a drop-in replacement. Bonjour degrades to a
+    no-op if the `zeroconf` package isn't installed, leaving multicast
+    working on its own.
+    """
+
+    def __init__(self, instance_id):
+        from core.net.bonjour import BonjourDiscovery
+        self.instance_id = instance_id
+        self._multicast = Discovery(instance_id)
+        self._bonjour = BonjourDiscovery(instance_id)
+
+    def start(self):
+        self._multicast.start()
+        try:
+            self._bonjour.start()
+        except Exception:
+            pass
+
+    def advertise(self, name, port):
+        self._multicast.advertise(name, port)
+        try:
+            self._bonjour.advertise(name, port)
+        except Exception:
+            pass
+
+    def stop_advertising(self):
+        self._multicast.stop_advertising()
+        try:
+            self._bonjour.stop_advertising()
+        except Exception:
+            pass
+
+    def peers(self):
+        merged = {}
+        for p in self._multicast.peers():
+            merged[p["id"]] = p
+        try:
+            for p in self._bonjour.peers():
+                merged.setdefault(p["id"], dict(p, last_seen=time.monotonic()))
+        except Exception:
+            pass
+        return sorted(merged.values(), key=lambda p: (p["name"].lower(), p["ip"]))
+
+    def close(self):
+        self._multicast.close()
+        try:
+            self._bonjour.close()
+        except Exception:
+            pass

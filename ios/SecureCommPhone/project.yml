@@ -32,6 +32,7 @@ targets:
         UILaunchScreen: {}
         NSMicrophoneUsageDescription: SecureComm needs the microphone to carry your voice in an encrypted call.
         NSLocalNetworkUsageDescription: SecureComm connects to your call partner over the local network.
+        NSBonjourServices: [_securecomm._tcp]
         UIBackgroundModes: [audio]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]

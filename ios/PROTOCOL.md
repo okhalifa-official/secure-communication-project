@@ -11,14 +11,33 @@ Two **endpoints** (iOS / iPadOS) place an encrypted voice call to each other.
 One **MITM** (macOS) optionally sits between them. iOS implements only the
 endpoint; never the attacker (iOS forbids raw sockets / ARP).
 
-## 1. Discovery — UDP multicast
+## 1. Discovery
+
+Two transports run at the same time and their peer lists are merged (by `id`).
+The Mac app runs **both**; the iOS/iPadOS endpoints run **Bonjour only** (raw
+multicast needs an Apple-gated entitlement). So Mac↔iOS discovery happens over
+Bonjour, Mac↔Mac over either. `id` is a random UUID hex string, stable for the
+app instance; receivers ignore any service/datagram whose `id` is their own.
+
+### 1a. Bonjour / mDNS  (cross-platform, incl. iOS)
+- Service type **`_securecomm._tcp`** in domain `local.`
+- Port = this device's **TCP control port** (the one a caller connects to).
+- TXT record has exactly two UTF-8 keys: **`id`** = the uuid-hex, **`name`** =
+  the display name. Peers read `name` from the TXT record, **not** from the
+  Bonjour instance name (Bonjour may auto-rename on collision, e.g. "Name (2)").
+- A peer = any resolved service whose TXT `id` differs from our own; take its
+  first IPv4 address. IPv6-only services are skipped.
+- Python side (`core/net/bonjour.py`) uses `zeroconf`; degrades to a no-op if
+  that package is absent. iOS side uses `NetService` + `NetServiceBrowser` and
+  requires `NSBonjourServices=[_securecomm._tcp]` + the Local Network prompt.
+
+### 1b. UDP multicast  (Mac ↔ Mac / Python ↔ Python)
 - Group `239.255.42.99`, port `50000`. Join the multicast group; TTL 1; loopback on.
 - A device that is "ready to pair" sends, every **1.0 s**, a JSON datagram:
   `{"app":"secure-voice","type":"hello","id":"<uuid-hex>","name":"<str>","port":<tcp control port>}`
 - On going invisible it sends `{"app":"secure-voice","type":"leave","id":"<uuid-hex>"}`.
 - Receivers ignore datagrams whose `app` != `"secure-voice"` or whose `id` is their own.
   A peer not heard from for **4.0 s** expires. `name` is clamped to 64 chars.
-- `id` is a random UUID hex string, stable for the app instance.
 
 ## 2. Control channel — TCP, length-prefixed JSON
 - Caller opens TCP to the peer's advertised `ip:port`.
@@ -77,15 +96,16 @@ CTR is symmetric: decrypt == encrypt. The header is never encrypted.
 - **Weak key** (passphrase typed): `SHA256(passphrase_utf8)[:keyLen]`. Reproducible; the macOS brute-forcer targets this.
 
 ## Ports summary
-- `50000/udp` multicast discovery (fixed).
-- control TCP port: OS-assigned per device, advertised in the beacon.
+- Bonjour `_securecomm._tcp`: advertises the control TCP port (cross-platform discovery).
+- `50000/udp` multicast discovery (fixed; Mac↔Mac).
+- control TCP port: OS-assigned per device, advertised in both discovery transports.
 - audio UDP port: OS-assigned per call, exchanged in request/accept.
 
 ## iOS-specific notes (endpoint)
 - Needs `Info.plist`: `NSMicrophoneUsageDescription`, `NSLocalNetworkUsageDescription`,
-  and `NSBonjourServices` / the **com.apple.developer.networking.multicast** entitlement
-  (Apple-gated) for sending/receiving on `239.255.42.99`. Without the multicast entitlement,
-  discovery won't work on a physical device — fall back to "connect by IP" (open a TCP control
-  connection straight to the peer's `ip:port`).
+  and `NSBonjourServices = [_securecomm._tcp]`. Discovery on a physical device uses
+  **Bonjour** (section 1a) — no Apple-gated multicast entitlement required; the user
+  must accept the Local Network prompt on first launch. ("Connect by IP" — open a TCP
+  control connection straight to the peer's `ip:port` — remains available as a fallback.)
 - Audio via `AVAudioEngine` (or `AVAudioSession` + units) at 16 kHz mono Int16, 20 ms buffers.
 - No attacker features on iOS.

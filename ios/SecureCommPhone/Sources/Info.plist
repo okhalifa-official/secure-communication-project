@@ -20,6 +20,10 @@
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_securecomm._tcp</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>SecureComm connects to your call partner over the local network.</string>
 	<key>NSMicrophoneUsageDescription</key>

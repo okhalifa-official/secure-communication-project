@@ -17,7 +17,9 @@ datas, binaries, hiddenimports = [], [], []
 # scapy: needed by the Wi-Fi WPA2 cracker (ui/tab_wifi -> core.objectives.wifi_crack)
 # and the ARP MITM. It is imported eagerly via the Wi-Fi tab, so it must be bundled
 # or the frozen app would fail to import it at launch.
-for pkg in ("customtkinter", "sounddevice", "scapy"):
+# zeroconf: Bonjour/mDNS discovery (core/net/bonjour.py) so the iOS/iPad endpoints
+# and the Mac app can see each other. It uses dynamic imports, so collect it whole.
+for pkg in ("customtkinter", "sounddevice", "scapy", "zeroconf"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
